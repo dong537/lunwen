@@ -171,7 +171,10 @@ public class TeacherInsightsService {
   }
 
   private static List<RuleCount> rankRules(List<Object[]> rows) {
-    return rows.stream().map(row->new RuleCount((String)row[0],(String)row[1],number(row[2]),number(row[3]))).toList();
+    return rows.stream().map(row->{
+      String ruleId=(String)row[0];
+      return new RuleCount(ruleId,TeacherRuleLabels.description(ruleId,(String)row[1]),number(row[2]),number(row[3]));
+    }).toList();
   }
 
   private static List<ProblemBucket> distribution(Object[] summary) {

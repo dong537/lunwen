@@ -243,6 +243,42 @@ class TeacherStatisticsIntegrationTest {
         .path("counts").path("REF-ORDER").asInt());
   }
 
+  @Test void sameRuleAcrossHistoricalDescriptionsAggregatesOnceAndKeepsDistinctRulesSeparate() throws Exception {
+    var first = account("labelhistoryfirst", Role.STUDENT, teacher.getId(), true);
+    var second = account("labelhistorysecond", Role.STUDENT, teacher.getId(), true);
+    Instant now = Instant.now();
+    String legacy = "正文段落字体、字号、首行缩进和行距";
+    long older = submission(first, "SUCCESS", 50, now.minusSeconds(7200));
+    index(older, "BODY-LINE", "较早的正文模块说明", 50);
+    long firstCurrent = submission(first, "SUCCESS", 3, now.minusSeconds(3600));
+    index(firstCurrent, "BODY-LINE", legacy, 2);
+    index(firstCurrent, "BODY-FONT", legacy, 1);
+    long secondCurrent = submission(second, "SUCCESS", 4, now);
+    index(secondCurrent, "BODY-LINE", "正文行距应为1.5倍", 3);
+    index(secondCurrent, "BODY-FONT", "正文中文宋体，字母数字Times New Roman", 1);
+
+    JsonNode data = insights(login("teacher"), null, "30");
+
+    assertEquals(2, data.path("topRules").size(), "历史描述变化不能把同一规则拆成多行");
+    assertRuleReach(data, "BODY-LINE", 5, 2);
+    assertRuleReach(data, "BODY-FONT", 2, 2);
+    Map<String, String> names = Map.of("BODY-LINE", "正文行距", "BODY-FONT", "正文字体");
+    for (JsonNode rule : data.path("topRules"))
+      assertEquals(names.get(rule.path("ruleId").asText()), rule.path("description").asText());
+    assertEquals(2, data.path("heatmap").path("rules").size());
+    for (JsonNode rule : data.path("heatmap").path("rules"))
+      assertEquals(names.get(rule.path("ruleId").asText()), rule.path("description").asText());
+    Map<String, Integer> expectedLines = Map.of(first.getId().toString(), 2, second.getId().toString(), 3);
+    assertEquals(2, data.path("heatmap").path("students").size());
+    for (JsonNode row : data.path("heatmap").path("students")) {
+      String studentId = row.path("studentId").asText();
+      assertTrue(expectedLines.containsKey(studentId), row.toString());
+      assertEquals(expectedLines.get(studentId).intValue(), row.path("counts").path("BODY-LINE").asInt());
+      assertEquals(1, row.path("counts").path("BODY-FONT").asInt());
+      assertEquals(2, row.path("counts").size(), "相同旧说明的不同规则仍保留各自计数");
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"PENDING", "UNAVAILABLE", "READY"})
   void newestUnindexedOrZeroSuccessDoesNotReviveOlderIndexedRuleReach(String latestIndexStatus) throws Exception {
