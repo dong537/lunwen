@@ -15,6 +15,10 @@ public final class EquationParser {
   private static final Pattern COMPLETE_MATH_NUMBER = Pattern.compile(
       "^(?<open>[（(])?\\s*(?<number>(?:\\d+-\\d+)|(?:[A-Z]\\d+))\\s*(?<close>[）)])?$");
   private static final Pattern VARIABLE_EXPLANATION = Pattern.compile("^\\s*(?:式中|其中)\\s*[：:].*");
+  private static final Pattern SYMBOL_LABEL = Pattern.compile("\\p{L}[\\p{L}\\p{N}]*");
+  private static final Pattern SYMBOL_SCRIPT = Pattern.compile("(?:\\p{L}[\\p{L}\\p{N}]*|\\p{N}+)");
+  private static final Set<String> SYMBOL_HEADERS = Set.of("符号", "变量");
+  private static final Set<String> SYMBOL_DEFINITION_HEADERS = Set.of("表示含义", "含义", "意义", "说明", "定义");
   private static final Pattern TABLE_CAPTION = Pattern.compile(
       "^[\\s\\p{Zs}\\u200B\\u200C\\u200D\\u2060\\uFEFF]*(?:续表|表)"
           + "[\\s\\p{Zs}\\u200B\\u200C\\u200D\\u2060\\uFEFF]*(?:\\d+-\\d+|[A-Z]\\d+)");
@@ -131,7 +135,8 @@ public final class EquationParser {
     Matcher matcher = NUMBER.matcher(paragraphText == null ? "" : paragraphText);
     String number = null;
     SourceAddress numberSource = null;
-    boolean standalone = isStandalone(paragraphText);
+    boolean standalone = isStandalone(paragraphText)
+        && !("OMML".equals(type) && isSymbolDefinitionLabel(equation));
     if (standalone) {
       for (int index = 0; matcher.find(); index++) {
         if (index == numberIndex) {
@@ -661,6 +666,100 @@ public final class EquationParser {
     return new TableNumber(number.group("number"), new SourceAddress("word/document.xml",
         pathOf(numberParagraph), 0, visibleWordText(numberParagraph).length()), formulaCentered,
         rightAligned, borderless);
+  }
+
+  /** A symbol-definition row supplies meaning for a label, not a displayed equation number. */
+  private boolean isSymbolDefinitionLabel(Element equation) {
+    if (!isSymbolLabel(equation, false)) return false;
+    Element cell = ancestor(equation, "tc");
+    if (cell == null || !(cell.getParentNode() instanceof Element row)
+        || !XmlPartSupport.W.equals(row.getNamespaceURI()) || !"tr".equals(row.getLocalName())
+        || !(row.getParentNode() instanceof Element table)
+        || !XmlPartSupport.W.equals(table.getNamespaceURI()) || !"tbl".equals(table.getLocalName())
+        || table.getElementsByTagNameNS(XmlPartSupport.W, "tbl").getLength() != 0
+        || (table.getParentNode() instanceof Element parent && ancestor(parent, "tbl") != null)) return false;
+    List<Element> rows = wordChildren(table, "tr");
+    if (rows.size() < 2 || rows.getFirst() == row || !rows.contains(row)) return false;
+    List<Element> headers = wordChildren(rows.getFirst(), "tc");
+    int symbolColumn = -1;
+    int definitionColumn = -1;
+    for (int index = 0; index < headers.size(); index++) {
+      String header = visibleWordText(headers.get(index))
+          .replaceAll("[\\s\\p{Zs}\\u200B\\u200C\\u200D\\u2060\\uFEFF]+", "");
+      if (SYMBOL_HEADERS.contains(header)) {
+        if (symbolColumn >= 0) return false;
+        symbolColumn = index;
+      }
+      if (SYMBOL_DEFINITION_HEADERS.contains(header)) {
+        if (definitionColumn >= 0) return false;
+        definitionColumn = index;
+      }
+    }
+    if (symbolColumn < 0 || definitionColumn < 0) return false;
+    // Column labels are evidence only while their mapping stays one-to-one.
+    // Do not borrow labels across merged, offset, or nested table structures.
+    for (Element candidate : rows) {
+      Element properties = direct(candidate, "trPr");
+      if (direct(properties, "gridBefore") != null || direct(properties, "gridAfter") != null) return false;
+      List<Element> cells = wordChildren(candidate, "tc");
+      if (cells.size() != headers.size()) return false;
+      for (Element candidateCell : cells) {
+        Element cellProperties = direct(candidateCell, "tcPr");
+        Element span = direct(cellProperties, "gridSpan");
+        if (direct(cellProperties, "vMerge") != null || direct(cellProperties, "hMerge") != null
+            || (span != null && !"1".equals(span.getAttributeNS(XmlPartSupport.W, "val")))) return false;
+      }
+    }
+    List<Element> cells = wordChildren(row, "tc");
+    if (cells.get(symbolColumn) != cell || XmlPartSupport.isBlankText(visibleWordText(cells.get(definitionColumn)))
+        || !XmlPartSupport.isBlankText(visibleWordText(cell))) return false;
+    for (String opaque : List.of("drawing", "pict", "object", "fldSimple", "fldChar", "instrText"))
+      if (cell.getElementsByTagNameNS(XmlPartSupport.W, opaque).getLength() != 0) return false;
+    var units = new ArrayList<Element>();
+    collectEquationUnits(cell, units, null);
+    return units.size() == 1 && units.getFirst() == equation;
+  }
+
+  private static List<Element> wordChildren(Element parent, String name) {
+    return XmlPartSupport.children(parent).stream()
+        .filter(child -> XmlPartSupport.W.equals(child.getNamespaceURI()) && name.equals(child.getLocalName()))
+        .toList();
+  }
+
+  /** Accept one identifier with optional identifier/numeric scripts, never an expression. */
+  private static boolean isSymbolLabel(Element element, boolean script) {
+    if (!XmlPartSupport.M.equals(element.getNamespaceURI())) return false;
+    String name = element.getLocalName();
+    List<Element> content = XmlPartSupport.children(element).stream().filter(child ->
+        !(XmlPartSupport.M.equals(child.getNamespaceURI()) && (name + "Pr").equals(child.getLocalName()))
+            && !("r".equals(name) && XmlPartSupport.W.equals(child.getNamespaceURI())
+                && "rPr".equals(child.getLocalName()))).toList();
+    if ("r".equals(name)) {
+      var token = new StringBuilder();
+      for (Element child : content) {
+        if (!XmlPartSupport.M.equals(child.getNamespaceURI()) || !"t".equals(child.getLocalName())) return false;
+        token.append(child.getTextContent());
+      }
+      return (script ? SYMBOL_SCRIPT : SYMBOL_LABEL).matcher(token.toString()).matches();
+    }
+    if ("oMathPara".equals(name))
+      return content.size() == 1 && "oMath".equals(content.getFirst().getLocalName())
+          && isSymbolLabel(content.getFirst(), false);
+    if ("oMath".equals(name) || "e".equals(name) || "sub".equals(name) || "sup".equals(name))
+      return content.size() == 1 && isSymbolLabel(content.getFirst(), script);
+    List<String> parts = switch (name) {
+      case "sSub" -> List.of("e", "sub");
+      case "sSup" -> List.of("e", "sup");
+      case "sSubSup" -> List.of("e", "sub", "sup");
+      default -> List.of();
+    };
+    if (parts.isEmpty() || content.size() != parts.size()) return false;
+    for (int index = 0; index < parts.size(); index++) {
+      Element part = content.get(index);
+      if (!XmlPartSupport.M.equals(part.getNamespaceURI()) || !parts.get(index).equals(part.getLocalName())
+          || !isSymbolLabel(part, index > 0)) return false;
+    }
+    return true;
   }
 
   private static String paragraphAlignment(Element paragraph) {

@@ -5,6 +5,8 @@ import cn.luwneshacha.thesis.document.ParagraphModel;
 import cn.luwneshacha.thesis.document.SourceAddress;
 import cn.luwneshacha.thesis.document.TableModel;
 import cn.luwneshacha.thesis.document.TableFragmentEvidence;
+import java.time.DateTimeException;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -23,6 +25,10 @@ final class TableRuleChecker {
           + UNIT + "|ADC)\\s*[）)]|(" + UNIT + "|ADC))");
   private static final Pattern SHARED_UNIT_LABEL = Pattern.compile(
       "^(?:单位\\s*[:：]?\\s*)?(?:[（(]\\s*)?(" + UNIT + ")(?:\\s*[）)])?$");
+  private static final Pattern CHINESE_CALENDAR_DATE = Pattern.compile(
+      "([0-9]{4})年([0-9]{1,2})月(?:([0-9]{1,2})日)?");
+  private static final Pattern NUMERIC_CALENDAR_DATE = Pattern.compile(
+      "([0-9]{4})([-/.])([0-9]{1,2})(?:\\2([0-9]{1,2}))?");
   private static final Pattern CONTINUATION_CAPTION = Pattern.compile(
       "^续表(\\d+-\\d+|[A-Z]\\d+)$");
   private static final Pattern TABLE_CAPTION = Pattern.compile(
@@ -56,7 +62,8 @@ final class TableRuleChecker {
       List<String> missingUnits = quantitativeHeaders.stream()
           .filter(header -> !unverifiableUnits.contains(header)
               && !hasUnitLabel(header) && !sharedUnitMatchesHeader(sharedUnit, header)
-              && !hasUnitInCells(headers, rows, header)).toList();
+              && !hasUnitInCells(headers, rows, header)
+              && !hasCalendarValuesInCells(headers, rows, header)).toList();
       if (!missingUnits.isEmpty())
         results.add(fail("TAB-04", "每个参数表头标明量和单位，或明确给出统一单位",
             String.join("、", missingUnits), "TABLE_UNITS_MISSING", table.source()));
@@ -284,6 +291,42 @@ final class TableRuleChecker {
       foundMeasurement = true;
     }
     return foundMeasurement;
+  }
+
+  private static boolean hasCalendarValuesInCells(List<String> headers, List<List<String>> rows,
+      String header) {
+    // Calendar evidence is column-local. A measurement or duration header is not a date header.
+    if (rows.isEmpty() || !compactWhitespace(header).matches("时间|日期|年月|年月日")) return false;
+    int column = headers.indexOf(header);
+    if (column < 0 || headers.lastIndexOf(header) != column) return false;
+    boolean foundDate = false;
+    for (List<String> row : rows) {
+      if (column >= row.size()) return false;
+      String value = row.get(column).strip();
+      if (value.isEmpty() || value.matches("[—–-]+")) continue;
+      if (!isCalendarValue(value)) return false;
+      foundDate = true;
+    }
+    return foundDate;
+  }
+
+  private static boolean isCalendarValue(String value) {
+    Matcher calendar = CHINESE_CALENDAR_DATE.matcher(value);
+    boolean chineseFormat = calendar.matches();
+    if (!chineseFormat) {
+      calendar = NUMERIC_CALENDAR_DATE.matcher(value);
+      if (!calendar.matches()) return false;
+    }
+    int year = Integer.parseInt(calendar.group(1));
+    int month = Integer.parseInt(calendar.group(chineseFormat ? 2 : 3));
+    String day = calendar.group(chineseFormat ? 3 : 4);
+    if (year == 0) return false;
+    try {
+      YearMonth calendarMonth = YearMonth.of(year, month);
+      return day == null || calendarMonth.isValidDay(Integer.parseInt(day));
+    } catch (DateTimeException invalidDate) {
+      return false;
+    }
   }
 
   private static boolean isQuantitativeTable(TableModel table) {

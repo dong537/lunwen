@@ -74,7 +74,7 @@ public final class RuleSummaryDescriptions {
       case "HEAD-02-BLANK-FONT" -> "一级标题下的空行中文采用黑体";
       case "HEAD-02-BLANK-SIZE" -> "一级标题下的空行采用三号字";
       case "HEAD-03-INDENT" -> "三级标题首行缩进 2 字符";
-      case "HEAD-05-MARKER" -> "三级以下标题采用（1）、（2）等编号形式";
+      case "HEAD-05-MARKER" -> "三级以下标题编号使用中文全角括号，右括号后的顿号可选";
       case "HEAD-05-FONT" -> "三级以下标题中文采用宋体，字母和数字采用 Times New Roman";
       case "HEAD-05-SIZE" -> "三级以下标题采用小四号字";
       case "HEAD-05-LINE" -> "三级以下标题采用 1.5 倍行距";
@@ -87,7 +87,7 @@ public final class RuleSummaryDescriptions {
       case "BODY-INDENT" -> "正文每段首行缩进 2 字符";
       case "BODY-LINE" -> "正文采用 1.5 倍行距";
       case "BODY-SCOPE" -> "正文区域按正文格式要求检查";
-      case "SECTION-REQUIRED" -> "论文包含封面、中英文摘要及关键词、目录、正文、结论、参考文献和致谢；有附录时包含总标题与分项";
+      case "SECTION-REQUIRED" -> "论文包含参考文献和致谢；有附录时包含总标题与分项";
       case "PAGE-01" -> "所有页面上、下、左、右页边距均为 2.6 厘米";
       case "PAGE-03" -> "每章另起一页";
       case "PAGE-04" -> "正文至附录使用连续阿拉伯数字页码，封面、摘要和目录不编页码";
@@ -112,7 +112,7 @@ public final class RuleSummaryDescriptions {
       case "TAB-05" -> "表号按所在章从 1 开始连续编排，不重复或跳号";
       case "TAB-06" -> "表中重复文字完整写出，不用“同前”“同左”等代替";
       case "TAB-07" -> "表注位于表格下方并左对齐";
-      case "TAB-08" -> "续表与原表编号对应，并重复原表表头";
+      case "TAB-08" -> "跨页接写时标注续表编号，续表与原表编号对应并重复表头";
       case "TAB-09" -> "续表编号行位于所在页首个正文文字行，页眉不计入";
       case "EQ-01" -> "每个公式有按章编排的编号，编号加圆括号";
       case "EQ-02" -> "公式编号采用五号 Times New Roman";

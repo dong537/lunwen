@@ -11,8 +11,6 @@ import java.util.regex.Pattern;
 final class RequiredSectionRuleChecker implements RuleModule {
   private static final String SCHOOL_NAME = "山东石油化工学院";
   private static final Pattern CHAPTER = Pattern.compile("^第[0-9一二三四五六七八九十百千零〇]+章");
-  private static final Pattern CONCLUSION_CHAPTER =
-      Pattern.compile("^第([0-9一二三四五六七八九十百千零〇]+)章结论(?:与展望)?$");
   private static final Pattern COVER_FIELD = Pattern.compile("^(学生姓名|学号|院系|学院|专业年级|指导教师|指导老师)");
   private static final Pattern DATE = Pattern.compile("(?:19|20)\\d{2}(?:年\\d{1,2}月(?:\\d{1,2}日)?|[-/.]\\d{1,2}(?:[-/.]\\d{1,2})?)");
   private static final int MAX_UNCLASSIFIED_SHORT_DOCUMENT_PARAGRAPHS = 3;
@@ -70,7 +68,6 @@ final class RequiredSectionRuleChecker implements RuleModule {
             || "ACKNOWLEDGMENTS".equalsIgnoreCase(text));
     boolean hasAppendix = hasAppendixSection(document, sectionTexts);
     boolean hasAppendixTitle = hasMainAppendixTitle(document, sectionTexts);
-    boolean hasConclusion = hasBodyConclusion(document, sectionTexts);
 
     int sectionSignals = count(hasChineseAbstract, hasChineseKeywords, hasEnglishAbstract,
         hasEnglishKeywords, hasContents, hasReferences, hasAcknowledgements);
@@ -105,12 +102,6 @@ final class RequiredSectionRuleChecker implements RuleModule {
             .findFirst()
             .orElseGet(RequiredSectionRuleChecker::documentAnchor));
     var results = new ArrayList<CheckResult>();
-    requireSection(results, "中文摘要", hasChineseAbstract, anchor);
-    requireSection(results, "中文关键词", hasChineseKeywords, anchor);
-    requireSection(results, "英文摘要", hasEnglishAbstract, anchor);
-    requireSection(results, "英文关键词", hasEnglishKeywords, anchor);
-    requireSection(results, "目录", hasContents, anchor);
-    requireSection(results, "正文", hasChapter, anchor);
     requireSection(results, "参考文献", hasReferences, anchor);
     requireSection(results, "致谢", hasAcknowledgements, anchor);
     if (hasAppendixTitle && !hasAppendix) {
@@ -119,7 +110,6 @@ final class RequiredSectionRuleChecker implements RuleModule {
     if (hasAppendix && !hasAppendixTitle) {
       results.add(fail("SECTION-REQUIRED", "附录总标题", "未找到", "APPENDIX_TITLE_MISSING", anchor));
     }
-    requireSection(results, "结论", hasConclusion, anchor);
     checkCoverFields(results, coverTexts, anchor, hasSchool, hasCoverType, coverImage);
     boolean coverUnknown = results.stream().anyMatch(result -> result.ruleId().equals("COVER-05")
         && (result.judgement() == Judgement.REVIEW
@@ -193,31 +183,6 @@ final class RequiredSectionRuleChecker implements RuleModule {
       }
     }
     return texts.size();
-  }
-
-  private static boolean hasBodyConclusion(ParsedDocument document, List<String> texts) {
-    DocumentRegionClassifier regions = new DocumentRegionClassifier();
-    int firstChapter = firstBodyChapterIndex(document, regions);
-    if (firstChapter < 0) return false;
-    HeadingRuleChecker headingChecker = new HeadingRuleChecker(new ParagraphFormatChecker());
-    for (int index = firstChapter + 1; index < texts.size(); index++) {
-      ParagraphModel paragraph = document.paragraphs().get(index);
-      if (regions.isInsideTable(paragraph, document.tables())) continue;
-      String value = compact(texts.get(index));
-      if (value.equals("参考文献") || value.equalsIgnoreCase("REFERENCES")) return false;
-      if (CONCLUSION_CHAPTER.matcher(value).matches()) return true;
-      if ((value.equals("结论") || value.equals("结论与展望"))
-          && (regions.isAutomaticNumberedChapter(paragraph)
-              || headingChecker.headingLevel(paragraph) == 1)) return true;
-    }
-    return false;
-  }
-
-  private static int firstBodyChapterIndex(ParsedDocument document, DocumentRegionClassifier regions) {
-    for (int index = 0; index < document.paragraphs().size(); index++) {
-      if (isBodyChapterStart(regions, document.paragraphs().get(index), document)) return index;
-    }
-    return -1;
   }
 
   private static boolean isBodyChapterStart(DocumentRegionClassifier regions, ParagraphModel paragraph,

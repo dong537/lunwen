@@ -1630,11 +1630,11 @@ public final class CommentWriter {
         default -> "请核对目录和正文标题，确保每一项都能对应。";
       };
       case "TOC-02-ORDER" -> "请按正文标题出现的顺序重新生成目录，并更新目录页码。";
-      case "TOC-REQUIRED-ENTRY" -> "请在目录中补齐正文各章、参考文献、致谢和附录条目，并填写对应页码。";
+      case "TOC-REQUIRED-ENTRY" -> cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
       case "HEAD-01-SPACING", "HEAD-02-SPACING", "HEAD-03-SPACING" -> headingSpacingSuggestion(result);
       case "HEAD-03-INDENT" -> "三级标题：首行缩进调整为 2 字符。";
       case "HEAD-05-FONT" -> "三级以下标题：中文改为宋体，字母和数字改为 Times New Roman。";
-      case "HEAD-05-MARKER" -> "三级以下标题编号应写成“（1）标题”，右括号后不要加顿号。";
+      case "HEAD-05-MARKER" -> cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
       case "HEAD-05-SIZE" -> "三级以下标题：字号调整为小四号。";
       case "HEAD-05-LINE" -> "三级以下标题：段落行距调整为 1.5 倍。";
       case "HEAD-05-INDENT" -> result.actual() != null && result.actual().contains("存在额外的左缩进")
@@ -1757,7 +1757,9 @@ public final class CommentWriter {
       };
       case "TAB-06" -> "表格中不要用“同前”“同左”代替内容，请重复写出完整文字。";
       case "TAB-07" -> "表注应放在表格下方并左对齐，请调整这一段。";
-      case "TAB-08" -> "续表的表头和原表不一致，请把原表表头完整重复到续表中。";
+      case "TAB-08" -> "TABLE_CONTINUATION_HEADER_MISMATCH".equals(result.reasonCode())
+          ? "续表的表头和原表不一致，请把原表表头完整重复到续表中。"
+          : cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
       case "FIG-01" -> "FIGURE_REFERENCE_NEEDS_REVIEW".equals(result.reasonCode())
           ? "正文图引用不完整；写出明确图号，例如“如图 2-1 所示”，不要只写“如图所示”。"
           : "正文里没有找到这幅图的引用，请在相关位置补一句。";

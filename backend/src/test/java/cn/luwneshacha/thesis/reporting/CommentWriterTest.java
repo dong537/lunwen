@@ -35,6 +35,43 @@ import org.junit.jupiter.params.provider.ValueSource;
 class CommentWriterTest {
   @TempDir Path tempDir;
 
+  @ParameterizedTest
+  @ValueSource(strings = {"TOC_REQUIRED_REFERENCES_MISSING", "TOC_REQUIRED_ACKNOWLEDGEMENT_MISSING",
+      "TOC_REQUIRED_APPENDIX_MISSING", "TOC_REQUIRED_ENTRY_PAGE_MISSING"})
+  void requiredContentsCommentMatchesTheSpecificMissingEntryOrPage(String reason) throws Exception {
+    String title = "目    录";
+    Path source = packageWithDocument("<w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'>"
+        + "<w:body><w:p><w:r><w:t xml:space='preserve'>" + title + "</w:t></w:r></w:p></w:body></w:document>");
+    String expected = switch (reason) {
+      case "TOC_REQUIRED_REFERENCES_MISSING" -> "参考文献";
+      case "TOC_REQUIRED_ACKNOWLEDGEMENT_MISSING" -> "致谢";
+      case "TOC_REQUIRED_APPENDIX_MISSING" -> "附录";
+      default -> "参考文献及对应数字页码";
+    };
+    String actual = reason.equals("TOC_REQUIRED_ENTRY_PAGE_MISSING") ? "条目存在但没有数字页码" : "未找到";
+    var finding = new CheckResult("TOC-REQUIRED-ENTRY", Applicability.APPLICABLE, ExecutionStatus.EXECUTED,
+        Judgement.FAIL, expected, actual, reason,
+        new SourceAddress("word/document.xml", List.of(0, 0), 0, title.length()));
+    Path target = tempDir.resolve("contents-required-" + reason + ".docx");
+
+    var report = new CommentWriter().writeCopy(source, target, List.of(finding));
+
+    assertTrue(report.outputWritten(), report.toString());
+    assertEquals(AnnotationStatus.WRITTEN, report.items().getFirst().status(), report.toString());
+    try (var zip = new ZipFile(target.toFile())) {
+      String comments = new String(zip.getInputStream(zip.getEntry("word/comments.xml"))
+          .readAllBytes(), StandardCharsets.UTF_8);
+      assertTrue(comments.contains(cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(finding)), comments);
+      if (!reason.equals("TOC_REQUIRED_APPENDIX_MISSING"))
+        assertFalse(comments.contains("附录"), comments);
+      if (reason.equals("TOC_REQUIRED_ENTRY_PAGE_MISSING")) {
+        assertTrue(comments.contains("该目录条目末尾"), comments);
+        assertTrue(comments.contains("阿拉伯数字页码"), comments);
+        assertFalse(comments.contains("补齐正文各章"), comments);
+      }
+    }
+  }
+
   @Test
   void writesAllFourMarginsInEachTextlessSectionWithoutBorrowingAnotherSection() throws Exception {
     var document = new StringBuilder("<w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:body>");
@@ -961,22 +998,6 @@ class CommentWriterTest {
       assertTrue(comments.contains("编号内部的空格"), comments);
       assertTrue(comments.contains("改为“5.6”"), comments);
       assertFalse(comments.contains("标题之间的间隔不符合"), comments);
-    }
-  }
-
-  @Test
-  void lowerHeadingMarkerAdviceMatchesTheSchoolExample() throws Exception {
-    Path source = packageWithDocument("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>（1）、测试内容</w:t></w:r></w:p></w:body></w:document>");
-    Path target = tempDir.resolve("lower-heading-marker-advice.docx");
-    var finding = new CheckResult("HEAD-05-MARKER", Applicability.APPLICABLE, ExecutionStatus.EXECUTED,
-        Judgement.FAIL, "（1）标题", "（1）、测试内容", "LOWER_HEADING_MARKER_MISMATCH",
-        new SourceAddress("word/document.xml", List.of(0, 0), 0, 8));
-
-    new CommentWriter().writeCopy(source, target, List.of(finding));
-
-    try (ZipFile zip = new ZipFile(target.toFile())) {
-      String comments = new String(zip.getInputStream(zip.getEntry("word/comments.xml")).readAllBytes(), StandardCharsets.UTF_8);
-      assertTrue(comments.contains("三级以下标题编号应写成“（1）标题”，右括号后不要加顿号。"), comments);
     }
   }
 

@@ -91,7 +91,7 @@ public final class RuleDescriptions {
       case "TAB-01" -> "表格正文引用"; case "TAB-02" -> "三线表边框";
       case "TAB-03" -> "表号与表题"; case "TAB-04" -> "表格量和单位";
       case "TAB-05" -> "表号连续性"; case "TAB-06" -> "表格重复文字";
-      case "TAB-07" -> "表注位置"; case "TAB-08" -> "续列表头";
+      case "TAB-07" -> "表注位置"; case "TAB-08" -> "续表标记与表头";
       case "TAB-09" -> "续表页首位置";
       case "FIG-01" -> "图片正文引用"; case "FIG-02" -> "图片和图题位置";
       case "FIG-03" -> "图号与图题格式"; case "FIG-04" -> "图片尺寸"; case "FIG-05" -> "图号连续性";
@@ -180,7 +180,7 @@ public final class RuleDescriptions {
       case "COVER_SCHOOL_NAME_IMAGE_UNCONFIRMED" -> "学校名称可能位于封面图片中，文档文字层无法读取图片内容，因此不能判定缺失";
       case "REFERENCE_TYPE_MISSING" -> "参考文献缺少文献类型标识";
       case "COVER_DATE_MISMATCH" -> "封面日期与其他日期不一致";
-      case "LOWER_HEADING_MARKER_MISMATCH" -> "三级以下标题编号应使用中文括号和顿号";
+      case "LOWER_HEADING_MARKER_MISMATCH" -> "三级以下标题编号应使用中文全角括号，右括号后的顿号可选";
       case "TABLE_UNIT_LOCATION_NOT_CAPTURED" -> "未检测到表格量名称和单位标注，按缺少量和单位处理";
       case "TABLE_UNIT_DIMENSION_UNKNOWN" -> "表头中的量名称无法识别，无法确认所标单位是否匹配";
       case "EQUATION_LAYOUT_REVIEW", "EQUATION_ALIGNMENT_UNKNOWN" -> "公式或编号的对齐方式无法从文件中确认，不代表格式错误";
@@ -223,6 +223,7 @@ public final class RuleDescriptions {
       case "TABLE_CONTINUATION_HEADER_MISMATCH" -> "续表表头与原表表头不一致";
       case "TABLE_CONTINUATION_ORIGINAL_MISSING" -> "未找到与续表编号对应的前置原表";
       case "TABLE_CONTINUATION_HEADER_UNREADABLE" -> "未能读取原表的表头结构";
+      case "TABLE_CONTINUATION_LABEL_MISSING", "TABLE_CONTINUATION_REPEATED_HEADER_MISSING" -> result.actual();
       case "TABLE_CONTINUATION_NOT_FIRST_BODY_LINE" -> "续表编号行没有位于所在页正文的第一行";
       case "TABLE_CONTINUATION_PAGE_POSITION_UNKNOWN" -> "无法可靠确认续表编号行在最终页面中的位置";
       case "FIRST_LEVEL_BLANK_LINE_FONT_MISMATCH" -> "一级标题下空行的字体与一级标题不一致";
@@ -445,7 +446,7 @@ public final class RuleDescriptions {
       case "ABSTRACT-LINE" -> "摘要正文行距改为 1.5 倍。";
       case "ABSTRACT-KEYWORD-BOLD" -> "只将“关键词”标签加粗，后面的关键词保持常规字重。";
       case "ABSTRACT-KEYWORD-FORMAT" -> "关键词改为 3 至 5 个，用中文冒号引出、中文分号分隔，末尾不加标点。";
-      case "HEAD-05-MARKER" -> "三级以下标题编号应写成“（1）标题”，右括号后不要加顿号。";
+      case "HEAD-05-MARKER" -> lowerHeadingMarkerSuggestion(result);
       case "HEAD-01-SPACING" -> "一级标题序数后留两个空格，再写标题。";
       case "HEAD-01-ALIGNMENT" -> "将一级标题段落设为居中。";
       case "HEAD-02-SPACING", "HEAD-03-SPACING" -> "标题序数后留一个空格，再写标题。";
@@ -520,6 +521,10 @@ public final class RuleDescriptions {
       case "TAB-06" -> "删除“同前”“同左”等占位文字，重复写出完整内容。";
       case "TAB-07" -> "将表注放在表格底线下方并左对齐。";
       case "TAB-08" -> switch (result.reasonCode()) {
+        case "TABLE_CONTINUATION_LABEL_MISSING" -> result.actual()
+            + "。请在该页正文第一行、重复表头之前补写“" + result.expected() + "”，并右对齐。";
+        case "TABLE_CONTINUATION_REPEATED_HEADER_MISSING" -> result.actual()
+            + "。请在续表编号下方重复原表表头，顺序为：" + result.expected() + "。";
         case "TABLE_CONTINUATION_ORIGINAL_MISSING" -> "核对续表编号，并在此前补齐对应原表。";
         case "TABLE_CONTINUATION_HEADER_UNREADABLE" -> "将原表整理为可读取的表格行，再核对续表是否重复完整表头。";
         default -> "续表重复原表的表头内容，并保持单元格顺序一致。";
@@ -694,10 +699,22 @@ public final class RuleDescriptions {
         .toPlainString();
   }
 
+  private static String lowerHeadingMarkerSuggestion(CheckResult result) {
+    String actual = result.actual() == null ? "" : result.actual().strip();
+    java.util.regex.Matcher marker = java.util.regex.Pattern.compile("^[（(](\\d+)[）)](.*)$")
+        .matcher(actual);
+    if (marker.matches()) {
+      String corrected = "（" + marker.group(1) + "）" + marker.group(2);
+      if (!corrected.equals(actual)
+          && corrected.matches("^（\\d+）(?:、)?[^\\p{P}\\p{S}\\s].{0,79}$"))
+        return "当前标题编号使用了半角括号；请改用中文全角括号，将“" + actual + "”改为“" + corrected
+            + "”，保留原编号和标题文字；右括号后的顿号可选。";
+    }
+    return "三级以下标题编号应使用中文全角括号，右括号后可直接接标题或加一个顿号；请保留原编号和标题文字，清除不符合该格式的分隔符。";
+  }
+
   private static String missingSectionSuggestion(CheckResult result) {
     String section = result.expected() == null ? "该章节" : result.expected().strip();
-    if ("结论".equals(section) || "结论与展望".equals(section))
-      return "未找到“结论”章节，请补齐“结论”并与目录保持一致后重新检测。";
     if (section.isBlank()) return "未找到学校要求的章节，请补齐对应标题和内容后重新检测。";
     return "未找到“" + section + "”章节，请补齐该章节标题和内容后重新检测。";
   }

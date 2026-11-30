@@ -828,4 +828,162 @@ class EquationParserTest {
 
     assertNull(equations.get(0).structuredVariables().get(0).baseItalic());
   }
+
+  @Test
+  void keepsOmmlSymbolDefinitionLabelsWithoutStandaloneNumbering() {
+    var labels = java.util.List.of(
+        "<m:r><m:t>N</m:t></m:r>",
+        "<m:r><m:t>K</m:t></m:r>",
+        "<m:r><m:t>Q</m:t></m:r>",
+        "<m:sSub><m:e><m:r><m:t>d</m:t></m:r></m:e>"
+            + "<m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub>",
+        "<m:sSup><m:e><m:r><m:t>S</m:t></m:r></m:e>"
+            + "<m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>",
+        "<m:sSubSup><m:e><m:r><m:t>x</m:t></m:r></m:e>"
+            + "<m:sub><m:r><m:t>i</m:t></m:r></m:sub>"
+            + "<m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSubSup>",
+        "<m:r><m:t>ℝ</m:t></m:r>",
+        "<m:r><m:rPr><m:scr m:val=\"script\"/></m:rPr><m:t>D</m:t></m:r>");
+    StringBuilder rows = new StringBuilder();
+    for (int index = 0; index < labels.size(); index++)
+      rows.append(symbolDefinitionRow(labels.get(index), "该符号的实际含义", index % 2 == 0));
+
+    var inventory = inventory(symbolDefinitionTable("符号", "表示含义", rows.toString()));
+
+    assertTrue(inventory.complete());
+    assertTrue(inventory.possibleObjects().isEmpty());
+    assertEquals(labels.size(), inventory.equations().size(), "Symbol objects must remain in the inventory");
+    for (int index = 0; index < inventory.equations().size(); index++) {
+      var equation = inventory.equations().get(index);
+      assertEquals("OMML", equation.type());
+      assertFalse(equation.standalone(), equation.summary());
+      assertNull(equation.number());
+      assertFalse(equation.summary().isBlank());
+      assertEquals(java.util.List.of(0, 0, index + 2, 0, 0), equation.source().elementPath());
+      assertEquals(0, equation.source().start());
+      assertTrue(equation.source().end() > 0, "Keep the original visible math range");
+    }
+    assertEquals("d_i", inventory.equations().get(3).structuredVariables().getFirst().identifier());
+    assertEquals("x_i^2", inventory.equations().get(5).structuredVariables().getFirst().identifier());
+  }
+
+  @Test
+  void usesVariableMeaningHeadersAndTheirActualColumnOrder() {
+    String row = "<w:tr>" + wordCell("样本数量")
+        + mathCell("<m:r><m:t>N</m:t></m:r>", false) + "</w:tr>";
+
+    var equations = parse(symbolDefinitionTable("含义", "变量", row));
+
+    assertEquals(1, equations.size());
+    assertFalse(equations.getFirst().standalone());
+    assertEquals("N", equations.getFirst().summary());
+  }
+
+  @Test
+  void retainsStandaloneOperationsAndRelationshipsInSymbolDefinitionTables() {
+    var expressions = java.util.List.of(
+        "<m:r><m:t>x+1</m:t></m:r>",
+        "<m:r><m:t>x=y+1</m:t></m:r>",
+        "<m:r><m:t>D={x,y}</m:t></m:r>",
+        "<m:r><m:t>x</m:t></m:r><m:r><m:t>y</m:t></m:r>",
+        "<m:f><m:num><m:r><m:t>1</m:t></m:r></m:num>"
+            + "<m:den><m:r><m:t>x</m:t></m:r></m:den></m:f>",
+        "<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e>"
+            + "<m:sup><m:r><m:t>i+1</m:t></m:r></m:sup></m:sSup>",
+        "<m:func><m:fName><m:r><m:t>sin</m:t></m:r></m:fName>"
+            + "<m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>",
+        "<m:eqArr><m:e><m:r><m:t>x=1</m:t></m:r></m:e>"
+            + "<m:e><m:r><m:t>y=2</m:t></m:r></m:e></m:eqArr>");
+    for (String expression : expressions) {
+      var equations = parse(symbolDefinitionTable("符号", "表示含义",
+          symbolDefinitionRow(expression, "该表达式的说明", true)));
+
+      assertEquals(1, equations.size(), expression);
+      assertTrue(equations.getFirst().standalone(), expression);
+    }
+  }
+
+  @Test
+  void retainsStandaloneSymbolsWithoutReliableHeaderAndDefinitionEvidence() {
+    String label = "<m:r><m:t>N</m:t></m:r>";
+    String row = symbolDefinitionRow(label, "样本数量", false);
+    var tables = java.util.List.of(
+        symbolDefinitionTable("名称", "数量", row),
+        symbolDefinitionTable("符号", "数量", row),
+        symbolDefinitionTable("项目", "说明", row),
+        "<w:p><w:r><w:t>表3-1 符号说明</w:t></w:r></w:p><w:tbl>" + row + "</w:tbl>",
+        symbolDefinitionTable("符号", "表示含义", symbolDefinitionRow(label, "", false)),
+        symbolDefinitionTable("符号", "表示含义", "<w:tr>" + wordCell("N")
+            + mathCell(label, false) + "</w:tr>"));
+    for (String table : tables) {
+      var equations = parse(table);
+
+      assertEquals(1, equations.size(), table);
+      assertTrue(equations.getFirst().standalone(), table);
+    }
+  }
+
+  @Test
+  void doesNotBorrowSymbolDefinitionHeadersAcrossMergedOffsetOrNestedCells() {
+    String label = "<m:r><m:t>N</m:t></m:r>";
+    String row = symbolDefinitionRow(label, "样本数量", false);
+    var ambiguousRows = java.util.List.of(
+        row.replaceFirst("<w:tc>", "<w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr>"),
+        row.replaceFirst("<w:tc>", "<w:tc><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr>"),
+        row.replaceFirst("<w:tr>", "<w:tr><w:trPr><w:gridBefore w:val=\"1\"/></w:trPr>"),
+        row.replaceFirst("<w:tr>", "<w:tr><w:trPr><w:gridAfter w:val=\"1\"/></w:trPr>"),
+        "<w:tr>" + mathCell(label, false) + "<w:tc><w:tbl><w:tr>"
+            + wordCell("样本数量") + "</w:tr></w:tbl><w:p/></w:tc></w:tr>");
+    for (String ambiguousRow : ambiguousRows) {
+      var equations = parse(symbolDefinitionTable("符号", "表示含义", ambiguousRow));
+
+      assertEquals(1, equations.size(), ambiguousRow);
+      assertTrue(equations.getFirst().standalone(), ambiguousRow);
+    }
+  }
+
+  @Test
+  void keepsMultipleMathObjectsOrParagraphsInASymbolCellStandalone() {
+    String math = "<m:oMath><m:r><m:t>N</m:t></m:r></m:oMath>";
+    for (String content : java.util.List.of("<w:p>" + math + math + "</w:p>",
+        "<w:p>" + math + "</w:p><w:p>" + math + "</w:p>")) {
+      var equations = parse(symbolDefinitionTable("符号", "表示含义",
+          "<w:tr><w:tc>" + content + "</w:tc>" + wordCell("样本数量") + "</w:tr>"));
+
+      assertEquals(2, equations.size());
+      assertTrue(equations.stream().allMatch(EquationModel::standalone));
+    }
+  }
+
+  @Test
+  void doesNotTreatAnOpaqueEquationOleAsASymbolDefinitionLabel() {
+    String row = "<w:tr><w:tc><w:p><w:r><w:object>"
+        + "<o:OLEObject ProgID=\"Equation.3\"/></w:object></w:r></w:p></w:tc>"
+        + wordCell("样本数量") + "</w:tr>";
+
+    var equations = parse(symbolDefinitionTable("符号", "表示含义", row));
+
+    assertEquals(1, equations.size());
+    assertTrue(equations.getFirst().standalone());
+    assertTrue(equations.getFirst().needsReview());
+  }
+
+  private static String symbolDefinitionTable(String firstHeader, String secondHeader, String rows) {
+    return "<w:tbl><w:tblGrid><w:gridCol w:w=\"1800\"/><w:gridCol w:w=\"5400\"/></w:tblGrid>"
+        + "<w:tr>" + wordCell(firstHeader) + wordCell(secondHeader) + "</w:tr>" + rows + "</w:tbl>";
+  }
+
+  private static String symbolDefinitionRow(String content, String definition, boolean displayed) {
+    return "<w:tr>" + mathCell(content, displayed) + wordCell(definition) + "</w:tr>";
+  }
+
+  private static String mathCell(String content, boolean displayed) {
+    String math = "<m:oMath>" + content + "</m:oMath>";
+    return "<w:tc><w:p>" + (displayed ? "<m:oMathPara>" + math + "</m:oMathPara>" : math)
+        + "</w:p></w:tc>";
+  }
+
+  private static String wordCell(String text) {
+    return "<w:tc><w:p><w:r><w:t>" + text + "</w:t></w:r></w:p></w:tc>";
+  }
 }

@@ -71,11 +71,41 @@ class ConclusionChapterPolicyTest {
   }
 
   @Test
-  void contentsConclusionDoesNotReplaceAMissingBodyConclusion() throws Exception {
+  void contentsConclusionMustMatchTheBodyEvenThoughConclusionIsOptional() throws Exception {
     var findings = new RuleEngine().check(parse(contents("第七章  结论"), ""), RuleSet.schoolV1());
 
-    assertTrue(findings.stream().anyMatch(result -> result.expected().equals("结论")
+    assertFalse(findings.stream().anyMatch(result -> result.expected().equals("结论")
         && result.reasonCode().equals("REQUIRED_SECTION_MISSING")), findings.toString());
+    assertTrue(findings.stream().anyMatch(result ->
+        result.reasonCode().equals("TOC_ENTRY_NOT_FOUND_IN_BODY")
+            && result.judgement() == Judgement.FAIL), findings.toString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"第五章  研究总结与建议", "第七章  后续研究方向"})
+  void actualFinalChapterNamesPassStructureAndContentsCorrespondence(String title) throws Exception {
+    var document = parse(contents(title), heading(title, "黑体", 32) + "<w:p/>");
+    var findings = new RuleEngine().check(document, RuleSet.schoolV1());
+
+    assertTrue(new RequiredSectionRuleChecker().check(document).isEmpty(), findings.toString());
+    assertFalse(findings.stream().anyMatch(result ->
+        result.reasonCode().equals("TOC_ENTRY_NOT_FOUND_IN_BODY")
+            || result.reasonCode().equals("BODY_HEADING_NOT_IN_TOC")), findings.toString());
+  }
+
+  @Test
+  void actualFinalChapterStillNeedsItsOwnContentsEntry() throws Exception {
+    String title = "第五章  研究总结与建议";
+    var document = parse("", heading(title, "黑体", 32) + "<w:p/>");
+    var finalChapter = document.paragraphs().stream()
+        .filter(paragraph -> paragraph.runs().stream().map(run -> run.text())
+            .reduce("", String::concat).equals(title)).findFirst().orElseThrow();
+    var findings = new RuleEngine().check(document, RuleSet.schoolV1());
+
+    assertTrue(findings.stream().anyMatch(result ->
+        result.reasonCode().equals("BODY_HEADING_NOT_IN_TOC")
+            && result.judgement() == Judgement.FAIL
+            && result.source().elementPath().equals(finalChapter.source().elementPath())), findings.toString());
   }
 
   private ParsedDocument parse(String conclusionContents, String conclusion) throws Exception {

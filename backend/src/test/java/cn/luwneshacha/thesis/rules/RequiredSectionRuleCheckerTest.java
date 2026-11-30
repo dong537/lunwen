@@ -46,7 +46,7 @@ class RequiredSectionRuleCheckerTest {
   }
 
   @Test
-  void reportsMissingRequiredSectionsAndCoverFieldsForAThesisDocument() {
+  void reportsMissingAcknowledgementsAndCoverFieldsWithoutRequiringOtherSections() {
     var document = document(List.of(
         "本科生毕业设计（论文）", "题目：论文题目", "学生姓名：张三", "院系：信息工程学院",
         "专业年级：计算机科学与技术", "指导教师：李四", "2026年6月",
@@ -59,12 +59,9 @@ class RequiredSectionRuleCheckerTest {
         && result.reasonCode().equals("COVER_FIELD_MISSING")));
     assertTrue(findings.stream().anyMatch(result -> result.expected().equals("学校名称")
         && result.reasonCode().equals("COVER_FIELD_MISSING")));
-    assertTrue(findings.stream().anyMatch(result -> result.expected().equals("中文关键词")
-        && result.reasonCode().equals("REQUIRED_SECTION_MISSING")));
-    assertTrue(findings.stream().anyMatch(result -> result.expected().equals("目录")
-        && result.reasonCode().equals("REQUIRED_SECTION_MISSING")));
-    assertTrue(findings.stream().anyMatch(result -> result.expected().equals("致谢")
-        && result.reasonCode().equals("REQUIRED_SECTION_MISSING")));
+    assertEquals(List.of("致谢"), findings.stream()
+        .filter(result -> result.reasonCode().equals("REQUIRED_SECTION_MISSING"))
+        .map(CheckResult::expected).toList(), findings.toString());
     assertFalse(findings.stream().anyMatch(result -> result.expected().equals("附录")
         && result.reasonCode().equals("REQUIRED_SECTION_MISSING")), findings.toString());
   }
@@ -78,6 +75,50 @@ class RequiredSectionRuleCheckerTest {
         "第一章 绪论", "第五章 结论", "参考文献", "致谢", "附    录", "附录A 名词术语及缩略词"));
 
     assertTrue(new RequiredSectionRuleChecker().check(document).isEmpty());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"第五章 研究总结与建议", "第七章 后续研究方向"})
+  void acceptsOtherFinalChapterNamesWithoutRequiringAbstractsKeywordsContentsOrConclusion(
+      String finalChapter) {
+    var document = document(List.of(
+        "山东石油化工学院", "本科生毕业设计（论文）", "题目：毕业论文", "学生姓名：张三", "学号：20260001",
+        "院系：信息工程学院", "专业年级：计算机科学与技术", "指导教师：李四", "2026年6月",
+        "第一章 绪论", finalChapter, "参考文献", "致谢"));
+
+    var findings = new RequiredSectionRuleChecker().check(document);
+
+    assertTrue(findings.isEmpty(), findings.toString());
+  }
+
+  @Test
+  void doesNotRequireABodyStartWhenOtherThesisEvidenceIsSufficient() {
+    var document = document(List.of(
+        "山东石油化工学院", "本科生毕业设计（论文）", "题目：毕业论文", "学生姓名：张三", "学号：20260001",
+        "院系：信息工程学院", "专业年级：计算机科学与技术", "指导教师：李四", "2026年6月",
+        "摘要", "关键词：格式；检查", "ABSTRACT", "Keywords: format; check", "目录", "参考文献", "致谢"));
+
+    var findings = new RequiredSectionRuleChecker().check(document);
+
+    assertTrue(findings.isEmpty(), findings.toString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"参考文献", "致谢"})
+  void stillRequiresReferencesAndAcknowledgements(String missingSection) {
+    var texts = new java.util.ArrayList<>(List.of(
+        "山东石油化工学院", "本科生毕业设计（论文）", "题目：毕业论文", "学生姓名：张三", "学号：20260001",
+        "院系：信息工程学院", "专业年级：计算机科学与技术", "指导教师：李四", "2026年6月",
+        "第一章 绪论", "第五章 研究总结与建议", "参考文献", "致谢"));
+    texts.remove(missingSection);
+
+    var findings = new RequiredSectionRuleChecker().check(document(texts));
+
+    assertEquals(List.of(missingSection), findings.stream()
+        .filter(result -> result.reasonCode().equals("REQUIRED_SECTION_MISSING"))
+        .map(CheckResult::expected).toList(), findings.toString());
+    assertTrue(findings.stream().filter(result -> result.reasonCode().equals("REQUIRED_SECTION_MISSING"))
+        .allMatch(result -> result.judgement() == Judgement.FAIL), findings.toString());
   }
 
   @ParameterizedTest
@@ -296,7 +337,7 @@ class RequiredSectionRuleCheckerTest {
   }
 
   @Test
-  void reportsConclusionAsMissingForAThesisDocument() {
+  void doesNotRequireAConclusionForAThesisDocument() {
     var document = document(List.of(
         "山东石油化工学院", "本科生毕业设计（论文）", "题目：毕业论文", "学生姓名：张三", "学号：20260001",
         "院系：信息工程学院", "专业年级：计算机科学与技术", "指导教师：李四", "2026年6月",
@@ -305,7 +346,7 @@ class RequiredSectionRuleCheckerTest {
 
     var findings = new RequiredSectionRuleChecker().check(document);
 
-    assertTrue(findings.stream().anyMatch(result -> result.expected().equals("结论")
+    assertFalse(findings.stream().anyMatch(result -> result.expected().equals("结论")
         && result.reasonCode().equals("REQUIRED_SECTION_MISSING")), findings.toString());
   }
 
@@ -329,7 +370,7 @@ class RequiredSectionRuleCheckerTest {
 
     var findings = new RequiredSectionRuleChecker().check(document);
 
-    assertTrue(findings.stream().anyMatch(result -> result.expected().equals("结论")
+    assertFalse(findings.stream().anyMatch(result -> result.expected().equals("结论")
         && result.reasonCode().equals("REQUIRED_SECTION_MISSING")), findings.toString());
   }
 
@@ -351,16 +392,16 @@ class RequiredSectionRuleCheckerTest {
   }
 
   @Test
-  void missingBodyFindingDoesNotFallBackToATableParagraph() {
+  void missingReferenceFindingDoesNotFallBackToATableParagraph() {
     var texts = List.of(
         "第一章 表格中的标题", "山东石油化工学院", "本科生毕业设计（论文）", "题目：毕业论文",
         "学生姓名：张三", "学号：20260001", "院系：信息工程学院", "专业年级：计算机科学与技术",
         "指导教师：李四", "2026年6月", "摘要", "关键词：格式；检查", "ABSTRACT",
-        "Keywords: format; check", "目录", "参考文献", "致谢", "附录A 名词术语及缩略词");
+        "Keywords: format; check", "目录", "致谢", "附录A 名词术语及缩略词");
     var document = documentWithTableParagraph(texts, 0);
 
     var finding = new RequiredSectionRuleChecker().check(document).stream()
-        .filter(result -> result.expected().equals("正文")
+        .filter(result -> result.expected().equals("参考文献")
             && result.reasonCode().equals("REQUIRED_SECTION_MISSING"))
         .findFirst().orElseThrow();
 
@@ -429,7 +470,7 @@ class RequiredSectionRuleCheckerTest {
 
     var findings = new RequiredSectionRuleChecker().check(document);
 
-    assertTrue(findings.stream().anyMatch(result -> result.expected().equals("正文")
+    assertFalse(findings.stream().anyMatch(result -> result.expected().equals("正文")
         && result.reasonCode().equals("REQUIRED_SECTION_MISSING")), findings.toString());
   }
 

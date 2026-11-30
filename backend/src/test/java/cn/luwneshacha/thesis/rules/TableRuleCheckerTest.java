@@ -48,6 +48,115 @@ class TableRuleCheckerTest {
     }
   }
 
+  @Test
+  void acceptsCalendarYearMonthsInAnExplicitTimeColumn() {
+    TableModel table = parsedTable(List.of(List.of("时间", "事件"),
+        List.of("2024年1月", "立项"), List.of("2024-02", "调研"),
+        List.of("2024/3", "设计"), List.of("2024.12", "完成")));
+
+    assertEquals(List.of("时间", "事件"), table.headerTexts());
+    var evaluation = new TableRuleChecker().evaluate(new ParsedDocument("source", List.of(),
+        List.of(), List.of(), List.of(table), List.of(), List.of(), List.of()),
+        table, RuleSet.schoolV1());
+
+    assertTrue(evaluation.results().stream().noneMatch(item -> item.ruleId().equals("TAB-04")));
+    assertTrue(evaluation.evidence().stream().anyMatch(item -> item.ruleId().equals("TAB-04")
+        && item.checked()));
+  }
+
+  @Test
+  void acceptsValidCalendarDatesIncludingLeapDayInAnExplicitTimeColumn() {
+    TableModel table = parsedTable(List.of(List.of("时间", "事件"),
+        List.of("2024年2月29日", "调研"), List.of("2024-02-29", "采集"),
+        List.of("2025/4/30", "复核"), List.of("2000.2.29", "历史记录")));
+
+    assertTrue(check(table).stream().noneMatch(item -> item.ruleId().equals("TAB-04")));
+  }
+
+  @Test
+  void calendarValuesDoNotExemptOtherPhysicalQuantityColumns() {
+    TableModel table = parsedTable(List.of(List.of("时间", "温度"),
+        List.of("2024年1月", "25"), List.of("2024年2月", "26")));
+
+    CheckResult result = check(table).stream()
+        .filter(item -> item.ruleId().equals("TAB-04")).findFirst().orElseThrow();
+
+    assertEquals(Judgement.FAIL, result.judgement());
+    assertEquals("TABLE_UNITS_MISSING", result.reasonCode());
+    assertEquals("温度", result.actual());
+  }
+
+  @Test
+  void measurementDurationAndPeriodHeadersStillRequirePhysicalUnits() {
+    for (String header : List.of("测量时间", "测量时长", "测量周期", "响应时间", "持续时间", "时间间隔")) {
+      for (String value : List.of("2024年1月", "2")) {
+        CheckResult result = check(parsedTable(List.of(List.of(header), List.of(value)))).stream()
+            .filter(item -> item.ruleId().equals("TAB-04")).findFirst().orElseThrow();
+
+        assertEquals(Judgement.FAIL, result.judgement(), header + "=" + value);
+        assertEquals("TABLE_UNITS_MISSING", result.reasonCode(), header + "=" + value);
+      }
+    }
+  }
+
+  @Test
+  void plainNumbersOrMixedUnknownValuesDoNotEstablishCalendarColumns() {
+    for (var values : List.of(List.of("2024", "2025"), List.of("2024-01", "未知"),
+        List.of("2024-01", "2"), List.of("2024-01", "2s"))) {
+      TableModel table = parsedTable(List.of(List.of("时间"), List.of(values.get(0)),
+          List.of(values.get(1))));
+
+      assertTrue(check(table).stream().anyMatch(item -> item.ruleId().equals("TAB-04")
+          && item.judgement() == Judgement.FAIL), values.toString());
+    }
+  }
+
+  @Test
+  void invalidCalendarMonthsAndDatesStillRequireUnitReview() {
+    for (String value : List.of("2024年0月", "2024年13月", "2024年2月30日", "2025年2月29日",
+        "1900-02-29", "2024-04-31", "2024/2/0", "2024.2.32", "2024/02-29", "0000-01")) {
+      TableModel table = parsedTable(List.of(List.of("时间"), List.of("2024年1月"), List.of(value)));
+
+      assertTrue(check(table).stream().anyMatch(item -> item.ruleId().equals("TAB-04")
+          && item.judgement() == Judgement.FAIL), value);
+    }
+  }
+
+  @Test
+  void placeholderOnlyTimeColumnsCannotProveCalendarDates() {
+    for (var rows : List.of(List.of(List.of("时间")),
+        List.of(List.of("时间"), List.of(""), List.of("—"), List.of("--")))) {
+      assertTrue(check(parsedTable(rows)).stream().anyMatch(item -> item.ruleId().equals("TAB-04")
+          && item.judgement() == Judgement.FAIL), rows.toString());
+    }
+  }
+
+  @Test
+  void validCalendarValuesCanCoexistWithEmptyPlaceholders() {
+    TableModel table = parsedTable(List.of(List.of("时间"), List.of("2024年1月"),
+        List.of(""), List.of("—"), List.of("--")));
+
+    assertTrue(check(table).stream().noneMatch(item -> item.ruleId().equals("TAB-04")));
+  }
+
+  @Test
+  void calendarShapedValuesDoNotExemptNonTemporalOrExplicitUnitHeaders() {
+    for (String header : List.of("温度", "数值", "时间（mm）")) {
+      assertTrue(check(parsedTable(List.of(List.of(header), List.of("2024年1月")))).stream()
+          .anyMatch(item -> item.ruleId().equals("TAB-04") && item.judgement() == Judgement.FAIL), header);
+    }
+  }
+
+  @Test
+  void ambiguousOrIncompleteTimeColumnMappingCannotProveCalendarDates() {
+    for (var rows : List.of(
+        List.of(List.of("时间", "时间"), List.of("2024年1月", "2")),
+        List.of(List.of("事件", "时间"), List.of("调研", "2024年1月"), List.of("完成")))) {
+      assertTrue(check(parsedTable(rows)).stream().anyMatch(item -> item.ruleId().equals("TAB-04")
+          && item.judgement() == Judgement.FAIL), rows.toString());
+    }
+  }
+
   private static TableModel parsedTable(List<List<String>> rows) {
     StringBuilder xml = new StringBuilder("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:tbl>");
     for (var row : rows) {

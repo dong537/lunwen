@@ -10,6 +10,8 @@
 
 章节另起一页的识别、版面证据和批注遵守 [章节分页契约](chapter-pagination-evidence.md)。
 
+符号公式、必需章节、日历单位与续表版面判定遵守 [论文规则证据边界](rule-evidence-boundaries.md)。
+
 - 后端：审核引擎保持在 backend；账号、提交、COS与队列属于 platform-backend。JPA负责查询，Flyway负责schema，不混写到controller。
 - 前端：React TypeScript Vite，路由负责组合，API与Query集中处理服务状态。沿用CSS体系，不引入第二套UI框架。
 - 数据：PostgreSQL保存账号、提交和专业目录；UTC时间、字符串ID，未知统计为null。不得把失败或未审核显示为零问题通过。

@@ -243,11 +243,11 @@ class RuleDescriptionsTest {
 
   @Test
   void requiredSectionAdviceNamesTheMissingSection() {
-    CheckResult conclusion = result("SECTION-REQUIRED", "REQUIRED_SECTION_MISSING",
-        "结论", "未找到", Judgement.FAIL);
+    CheckResult reference = result("SECTION-REQUIRED", "REQUIRED_SECTION_MISSING",
+        "参考文献", "未找到", Judgement.FAIL);
 
-    assertEquals("未找到“结论”章节，请补齐“结论”并与目录保持一致后重新检测。",
-        RuleDescriptions.suggestion(conclusion));
+    assertEquals("未找到“参考文献”章节，请补齐该章节标题和内容后重新检测。",
+        RuleDescriptions.suggestion(reference));
   }
 
   @Test
@@ -407,11 +407,17 @@ class RuleDescriptionsTest {
   }
 
   @Test
-  void lowerHeadingAdviceMatchesTheSchoolExampleWithoutRequiringAComma() {
-    CheckResult result = result("HEAD-05-MARKER", "LOWER_HEADING_MARKER_MISMATCH");
+  void lowerHeadingAdviceExplainsTheBracketsAndPreservesTheCurrentNumber() {
+    CheckResult result = result("HEAD-05-MARKER", "LOWER_HEADING_MARKER_MISMATCH",
+        "（1）标题（顿号可选）", "(2)水泵功能测试", Judgement.FAIL);
 
-    assertEquals("三级以下标题编号应写成“（1）标题”，右括号后不要加顿号。",
-        RuleDescriptions.suggestion(result));
+    assertTrue(RuleDescriptions.reason(result).contains("全角括号"));
+    assertFalse(RuleDescriptions.reason(result).contains("和顿号"));
+    String suggestion = RuleDescriptions.suggestion(result);
+    assertTrue(suggestion.contains("全角括号"), suggestion);
+    assertTrue(suggestion.contains("（2）水泵功能测试"), suggestion);
+    assertFalse(suggestion.contains("（1）"), suggestion);
+    assertFalse(suggestion.contains("不要加顿号"), suggestion);
   }
 
   @Test

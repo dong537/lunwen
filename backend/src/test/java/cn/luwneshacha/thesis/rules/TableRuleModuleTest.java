@@ -187,8 +187,8 @@ class TableRuleModuleTest {
 
     assertEquals(new RuleRun("TAB-07", "TableRuleModule", 1, 0, 1, null),
         run(evaluated, "TAB-07"));
-    assertEquals(new RuleRun("TAB-08", "TableRuleModule", 1, 0, 1, null),
-        run(evaluated, "TAB-08"));
+    assertEquals(new RuleRun("TAB-08", "TableRuleModule", 2, 0, 2, null),
+        run(evaluated, "TAB-08"), "Header relation and physical pagination are separately unknown");
   }
 
   @Test
@@ -205,8 +205,8 @@ class TableRuleModuleTest {
 
     var evaluated = new TableRuleModule().evaluate(document, RuleSet.schoolV1());
 
-    assertEquals(new RuleRun("TAB-08", "TableRuleModule", 1, 1, 0, null),
-        run(evaluated, "TAB-08"));
+    assertEquals(new RuleRun("TAB-08", "TableRuleModule", 3, 1, 2, null),
+        run(evaluated, "TAB-08"), "Readable headers do not prove either physical table's pagination");
   }
 
   @Test

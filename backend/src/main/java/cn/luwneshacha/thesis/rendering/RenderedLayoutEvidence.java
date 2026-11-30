@@ -28,6 +28,12 @@ public record RenderedLayoutEvidence(Provenance provenance, List<TextLine> lines
         && provenance.sourceSha256().equals(sourceSha256);
   }
 
+  /** Maps a plain table completely before drawing conclusions about any continuation page. */
+  public TablePaginationDecision tablePagination(String caption, List<String> headers,
+      List<List<String>> rows, String continuationCaption) {
+    return TablePaginationMapper.map(this, caption, headers, rows, continuationCaption);
+  }
+
   public KeywordDecision englishKeywordAlignment(String originalParagraph) {
     if (!"available".equals(provenance.status())) return unknown("RENDER_UNAVAILABLE");
     String target = normalized(originalParagraph);
@@ -181,7 +187,7 @@ public record RenderedLayoutEvidence(Provenance provenance, List<TextLine> lines
     return null;
   }
 
-  private static String normalized(String value) {
+  static String normalized(String value) {
     String nfkc = Normalizer.normalize(value == null ? "" : value, Normalizer.Form.NFKC)
         .toLowerCase(Locale.ROOT);
     return nfkc.codePoints().filter(code -> !Character.isWhitespace(code) && !Character.isSpaceChar(code)
@@ -196,6 +202,17 @@ public record RenderedLayoutEvidence(Provenance provenance, List<TextLine> lines
   public enum ChapterStatus { NEW_PAGE, SAME_PAGE, UNKNOWN }
 
   public enum ContinuationPositionStatus { FIRST_BODY_LINE, LATER_BODY_LINE, UNKNOWN }
+
+  public enum TablePaginationStatus { SINGLE_PAGE, MULTI_PAGE, UNKNOWN }
+
+  /** Row index refers to the original data rows, excluding the original header. */
+  public record TableContinuationPage(int page, int firstDataRowIndex,
+      boolean labelPresent, boolean headerPresent) {}
+
+  public record TablePaginationDecision(TablePaginationStatus status,
+      List<TableContinuationPage> continuationPages, String unknownReason) {
+    public TablePaginationDecision { continuationPages = List.copyOf(continuationPages); }
+  }
 
   public record ContinuationPositionDecision(ContinuationPositionStatus status,
       Integer page, Integer bodyLineNumber) {}

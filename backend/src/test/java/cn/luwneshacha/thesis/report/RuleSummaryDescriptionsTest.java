@@ -44,6 +44,20 @@ class RuleSummaryDescriptionsTest {
   }
 
   @Test
+  void structureSummaryOnlyRequiresReferencesAndAcknowledgements() {
+    assertEquals("论文包含参考文献和致谢；有附录时包含总标题与分项",
+        RuleSummaryDescriptions.requirement("SECTION-REQUIRED"));
+  }
+
+  @Test
+  void lowerHeadingSummaryDistinguishesFullWidthBracketsFromTheOptionalComma() {
+    String requirement = RuleSummaryDescriptions.requirement("HEAD-05-MARKER");
+
+    assertTrue(requirement.contains("全角括号"), requirement);
+    assertTrue(requirement.contains("顿号可选"), requirement);
+  }
+
+  @Test
   void returnsAStableChineseLabelForMissingAndUnregisteredRules() {
     for (String id : new String[] {null, "", " ", "UNKNOWN-论文原文", "BODY-LINE<script>"}) {
       assertEquals("其他格式要求", RuleSummaryDescriptions.requirement(id));

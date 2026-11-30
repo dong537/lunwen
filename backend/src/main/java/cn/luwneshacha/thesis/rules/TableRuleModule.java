@@ -81,6 +81,10 @@ final class TableRuleModule implements RuleModule {
         };
         counter.recordKnown(bodyBoundaryKnown && evidence.checked());
       }
+      if (table.fragmentEvidence() == null) {
+        boolean known = checkRenderedContinuation(results, document, table);
+        continuationRun.recordKnown(bodyBoundaryKnown && known);
+      }
       if (table.fragmentEvidence() == null && table.captionText() != null
           && table.captionText().stripLeading().startsWith("续表")) {
         CheckResult position = checkContinuationPosition(document, table);
@@ -113,6 +117,79 @@ final class TableRuleModule implements RuleModule {
           NO_TABLE_NOTES_REASON));
     }
     return new Evaluation(List.copyOf(results), List.copyOf(runs));
+  }
+
+  private boolean checkRenderedContinuation(List<CheckResult> results, ParsedDocument document,
+      TableModel table) {
+    String caption = normalizeCaption(table.captionText());
+    String number = tableNumberFromCaption(caption != null && caption.startsWith("续表")
+        ? caption.substring(1) : caption);
+    if (renderedLayout == null || !renderedLayout.matchesSource(document.sourceSha256())
+        || number == null) return false;
+    List<SourceAddress> rowAnchors = plainTableRowAnchors(document, table);
+    if (rowAnchors.isEmpty()) return false;
+    String label = "续表" + number;
+    var decision = renderedLayout.tablePagination(table.captionText(), table.headerTexts(),
+        table.dataRowTexts(), label);
+    if (decision.status() == RenderedLayoutEvidence.TablePaginationStatus.UNKNOWN) return false;
+    for (var page : decision.continuationPages()) {
+      SourceAddress anchor = rowAnchors.get(page.firstDataRowIndex());
+      String location = "表" + number + "在第" + page.page() + "页接写";
+      if (!page.labelPresent()) results.add(result("TAB-08", label,
+          location + "，首段数据之前未找到续表标记", "TABLE_CONTINUATION_LABEL_MISSING",
+          Judgement.FAIL, anchor));
+      if (!page.headerPresent()) results.add(result("TAB-08", String.join(" | ", table.headerTexts()),
+          location + "，首段数据之前未找到完整重复表头",
+          "TABLE_CONTINUATION_REPEATED_HEADER_MISSING", Judgement.FAIL, anchor));
+    }
+    return true;
+  }
+
+  /** Returns one real text anchor per data row only when every table cell is reconciled. */
+  private List<SourceAddress> plainTableRowAnchors(ParsedDocument document, TableModel table) {
+    if (!document.tableInventoryComplete() || !document.equationInventoryComplete()
+        || !document.imageInventoryComplete() || !document.diagnostics().isEmpty()
+        || !"word/document.xml".equals(table.source().partName())
+        || table.flowPosition() != TableModel.FlowPosition.INLINE_BODY
+        || table.mergedCells() || table.layoutNeedsReview() || !table.captionBefore()
+        || table.columns() < 1 || table.rows() != table.dataRowTexts().size() + 1
+        || table.headerTexts().size() != table.columns() || table.dataRowTexts().isEmpty()
+        || table.cellEvidence().size() != (long) table.rows() * table.columns()) return List.of();
+    var path = table.source().elementPath();
+    if (document.equations().stream().anyMatch(equation ->
+        equation.source().partName().equals(table.source().partName())
+            && isAncestorPath(path, equation.source().elementPath()))
+        || document.images().stream().anyMatch(image ->
+            image.source().partName().equals(table.source().partName())
+                && isAncestorPath(path, image.source().elementPath()))) return List.of();
+    var rowAnchors = new ArrayList<SourceAddress>();
+    for (int row = 0; row < table.rows(); row++) {
+      List<String> values = row == 0 ? table.headerTexts() : table.dataRowTexts().get(row - 1);
+      int rowIndex = row;
+      var cells = table.cellEvidence().stream().filter(cell -> cell.rowIndex() == rowIndex).toList();
+      if (values.size() != table.columns() || cells.size() != table.columns()) return List.of();
+      SourceAddress first = null;
+      for (int column = 0; column < cells.size(); column++) {
+        var cell = cells.get(column);
+        if (cell.paragraphCount() != 1 || values.get(column).isBlank()
+            || !isAncestorPath(path, cell.source().elementPath())
+            || (row > 0 && !table.headerTexts().get(column).strip().equals(cell.columnHeader())))
+          return List.of();
+        var paragraphs = document.paragraphs().stream().filter(paragraph ->
+            paragraph.source().partName().equals(cell.source().partName())
+                && isAncestorPath(cell.source().elementPath(), paragraph.source().elementPath())
+                && !paragraph.runs().stream().map(RunModel::text)
+                    .collect(java.util.stream.Collectors.joining()).isBlank()).toList();
+        if (paragraphs.size() != 1 || paragraphs.getFirst().insideTextBox()) return List.of();
+        var paragraph = paragraphs.getFirst();
+        String text = paragraph.runs().stream().map(RunModel::text)
+            .collect(java.util.stream.Collectors.joining());
+        if (!text.equals(values.get(column))) return List.of();
+        if (column == 0) first = paragraph.source();
+      }
+      if (row > 0) rowAnchors.add(first);
+    }
+    return List.copyOf(rowAnchors);
   }
 
   private CheckResult checkContinuationPosition(ParsedDocument document, TableModel table) {
