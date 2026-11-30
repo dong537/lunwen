@@ -23,6 +23,139 @@ class ReferenceParserTest {
   }
 
   @Test
+  void recognizesFullWidthUppercaseTypesWithoutChangingTheReferenceText() {
+    var markers = List.of("Ｍ", "Ｃ", "Ｄ", "Ｒ", "Ｊ", "Ｎ", "ＥＢ／ＯＬ", "Ｍ/ＯＬ", "J／ＯＬ");
+    var paragraphs = new java.util.ArrayList<ParagraphModel>();
+    paragraphs.add(p("参考文献"));
+    for (int index = 0; index < markers.size(); index++) {
+      paragraphs.add(p("[" + (index + 1) + "] 作者. 题名［" + markers.get(index)
+          + "］. 来源，2024：1-2."));
+    }
+
+    var entries = new ReferenceParser().parse(paragraphs);
+
+    assertEquals(List.of("M", "C", "D", "R", "J", "N", "EB/OL", "M/OL", "J/OL"),
+        entries.stream().map(ReferenceEntryModel::category).toList());
+    assertTrue(entries.stream().noneMatch(ReferenceEntryModel::needsReview));
+    for (int index = 0; index < entries.size(); index++) {
+      assertTrue(entries.get(index).text().contains("［" + markers.get(index) + "］"));
+    }
+  }
+
+  @Test
+  void fullWidthTypeRecognitionDoesNotAcceptLowercaseOrConflictingMarkers() {
+    var entries = new ReferenceParser().parse(List.of(p("参考文献"),
+        p("[1] 作者. 题名［ｍ］. 出版社，2024."),
+        p("[2] 作者. 题名［Ｅｂ／ＯＬ］. https://example.edu/paper"),
+        p("[3] 作者. 题名［Ｍ］. 出版社，2024.［J］. 期刊名，2023."),
+        p("[4] 作者. 题名［ＯＬ］. https://example.edu/paper")));
+
+    assertEquals(4, entries.size());
+    assertTrue(entries.stream().allMatch(entry -> entry.category() == null && entry.needsReview()));
+  }
+
+  @Test
+  void preservesUtf16EntryRangesWhenFullWidthTypesFollowManualLineBreaks() {
+    String first = "[1] 作者. 含\uD83D\uDE00题名［Ｍ］. 北京：出版社，2024：1-2.";
+    String second = "[2] 谢希德. 创造学习的思路［Ｎ］. 人民日报，2012-12-25(10).";
+    String raw = "  " + first + "\r\n\t" + second + " ";
+    var source = new SourceAddress("word/document.xml", List.of(0, 8), 11, 11 + raw.length());
+    var paragraph = new ParagraphModel(List.of(
+        new RunModel(raw, null, null, null, 24, false, source)),
+        null, null, null, null, null, source, null);
+
+    var entries = new ReferenceParser().parse(List.of(p("参考文献"), paragraph));
+
+    assertEquals(List.of("M", "N"), entries.stream().map(ReferenceEntryModel::category).toList());
+    assertEquals(List.of(first, second), entries.stream().map(ReferenceEntryModel::text).toList());
+    for (var entry : entries) {
+      int originalStart = raw.indexOf(entry.text());
+      assertEquals(source.start() + originalStart, entry.source().start());
+      assertEquals(entry.source().start() + entry.text().length(), entry.source().end());
+      assertEquals(source.partName(), entry.source().partName());
+      assertEquals(source.elementPath(), entry.source().elementPath());
+    }
+  }
+
+  @Test
+  void newspaperEditionDoesNotUseOrdinaryColonPagesAsItsEdition() {
+    var entries = new ReferenceParser().parse(List.of(p("参考文献"),
+        p("[1] 作者. 报道[N]. 人民日报，2012-12-25：10."),
+        p("[2] 作者. 报道[N]. 人民日报，2012-12-25(10)：999."),
+        p("[3] 作者. 报道[N]. 人民日报，2012：15-18.")));
+
+    assertEquals(java.util.Arrays.asList(null, "10", null),
+        entries.stream().map(ReferenceEntryModel::pagesText).toList());
+  }
+
+  @Test
+  void electronicAddressAndAccessDateCannotSupplyPublicationFields() {
+    var entries = new ReferenceParser().parse(List.of(p("参考文献"),
+        p("[1] 作者. 在线文章[J/OL]. [2024-01-02]. https://example.edu/2023:15-18."),
+        p("[2] 作者. 报道[N]. 人民日报，[2024-01-02](10).")));
+
+    assertNull(entries.get(0).yearText());
+    assertNull(entries.get(0).pagesText());
+    assertNull(entries.get(0).sourceText());
+    assertEquals("2024-01-02", entries.get(0).accessDateText());
+    assertNull(entries.get(1).yearText());
+    assertNull(entries.get(1).pagesText());
+  }
+
+  @Test
+  void keepsDatesInsideUrlsSeparateFromTheIndependentAccessDate() {
+    String url = "https://example.edu/item?date=[2024-02-29]";
+    var entries = new ReferenceParser().parse(List.of(p("参考文献"),
+        p("[1] Author.Online resource[EB/OL]." + url),
+        p("[2] Author.Online resource[EB/OL]." + url + " [2024-03-01]")));
+
+    assertEquals(url, entries.get(0).urlText());
+    assertNull(entries.get(0).accessDateText());
+    assertEquals(url, entries.get(1).urlText());
+    assertEquals("2024-03-01", entries.get(1).accessDateText());
+  }
+
+  @Test
+  void doiNumbersDoNotSupplyOrOverrideJournalPages() {
+    var entries = new ReferenceParser().parse(List.of(p("参考文献"),
+        p("[1] Author.Article[J].Journal,2024,10(2). DOI:10.1234/abc."),
+        p("[2] Author.Article[J].Journal,2024,10(2):15-18+20. DOI:10.1234/abc."),
+        p("[3] Author.Article[J/OL].Journal,2024,1-10. DOI：10.1234/abc. [2024-02-29]. https://example.edu/article")));
+
+    assertNull(entries.get(0).pagesText());
+    assertEquals("15-18+20", entries.get(1).pagesText());
+    assertEquals("1-10", entries.get(2).pagesText());
+  }
+
+  @Test
+  void accessDateAfterADoiRemainsAnIndependentField() {
+    var entry = new ReferenceParser().parse(List.of(p("参考文献"),
+        p("[1] Author.Article[J/OL].Journal,2024:1-10.DOI:10.1234/abc.[2024-02-29].https://example.edu/article"))).getFirst();
+
+    assertEquals("2024-02-29", entry.accessDateText());
+    assertEquals("1-10", entry.pagesText());
+    assertEquals("https://example.edu/article", entry.urlText());
+  }
+
+  @Test
+  void preservesKnownAuthorWhenOnlyTheTitleIsMissing() {
+    var entry = new ReferenceParser().parse(List.of(p("参考文献"),
+        p("[1] 作者.［M］. 北京：出版社，2024：1-2."))).get(0);
+
+    assertEquals("作者", entry.authorText());
+    assertNull(entry.titleText());
+  }
+
+  @Test
+  void preservesKnownTitleWhenOnlyTheAuthorIsMissing() {
+    var entry = new ReferenceParser().parse(List.of(p("参考文献"),
+        p("[1] .题名［M］. 北京：出版社，2024：1-2."))).get(0);
+
+    assertNull(entry.authorText());
+    assertEquals("题名", entry.titleText());
+  }
+
+  @Test
   void recognizesReferenceHeadingWithInvisibleWordFormattingControls() {
     var entries = new ReferenceParser().parse(List.of(
         p("\uFEFF参\u200C考\u200D文\u2060献"),

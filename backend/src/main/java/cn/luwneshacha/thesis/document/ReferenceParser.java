@@ -1,5 +1,6 @@
 package cn.luwneshacha.thesis.document;
 
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -12,12 +13,18 @@ public final class ReferenceParser {
       "^(?:致[\\s\\p{Zs}]*谢|Acknowledg(?:e)?ments?|附[\\s\\p{Zs}]*录(?:[\\s\\p{Zs}]*[A-Z](?:[\\s\\p{Zs}]+\\S.*|\\p{IsHan}.*)?|[\\s\\p{Zs}]+\\S.*)?|Appendix(?:[\\s\\p{Zs}]+[A-Z])?(?:[\\s\\p{Zs}]+\\S.*)?)[\\s\\p{Zs}]*$",
       Pattern.CASE_INSENSITIVE);
   private static final Pattern NUMBER = Pattern.compile("^\\s*[\\[［](\\d+)[\\]］]");
+  private static final Pattern ENTRY_BREAK = Pattern.compile(
+      "[\\r\\n][\\t\\p{Zs}]*(?=[\\[［]\\d+[\\]］])");
+  private static final String TYPE_CODE =
+      "(?:[EＥ][BＢ]|[DＤ][BＢ]|[CＣ][PＰ]|[MＭJＪDＤCＣNＮRＲSＳPＰZＺAＡ])";
+  private static final String CARRIER_CODE =
+      "(?:[/／](?:[OＯ][LＬ]|[CＣ][DＤ]|[DＤ][KＫ]|[MＭ][TＴ]))?";
   private static final Pattern BIBLIOGRAPHIC_CATEGORY = Pattern.compile(
-      "[\\[［](?:EB|DB|CP|M|J|D|C|N|R|S|P|Z|A)(?:/(?:OL|CD|DK|MT))?[\\]］](?=[\\s\\p{Zs}]*(?:[.。．]|//|$))",
-      Pattern.CASE_INSENSITIVE);
+      "[\\[［]" + TYPE_CODE + CARRIER_CODE + "[\\]］](?=[\\s\\p{Zs}]*(?:[.。．]|//|$))",
+      Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   /** GB/T 7714 常见文献类型：单字母类型，以及电子资源、数据库和计算机程序。 */
   private static final Pattern CATEGORY = Pattern.compile(
-      "[\\[［]((?:EB|DB|CP|M|J|D|C|N|R|S|P|Z|A)(?:/(?:OL|CD|DK|MT))?)[\\]］](?=[\\s\\p{Zs}]*(?:[.。．]|//|$))");
+      "[\\[［](" + TYPE_CODE + CARRIER_CODE + ")[\\]］](?=[\\s\\p{Zs}]*(?:[.。．]|//|$))");
   private static final Pattern YEAR = Pattern.compile("(?<!\\d)((?:19|20)\\d{2})(?!\\d)");
   private static final Pattern NEWSPAPER_PAGE = Pattern.compile(
       "(?<!\\d)(?:19|20)\\d{2}[-－]\\d{1,2}[-－]\\d{1,2}\\s*[（(](\\d{1,3})[）)]");
@@ -30,11 +37,13 @@ public final class ReferenceParser {
    */
   private static final String PAGE_ATOM = "\\d+(?:[-－][\\s\\p{Zs}]*\\d+)?";
   private static final String PAGE_SEQUENCE = PAGE_ATOM + "(?:[+＋]" + PAGE_ATOM + ")*";
+  private static final Pattern PAPER_YEAR = Pattern.compile(
+      "(?:^|[\\s\\p{Zs}.。．,，:：])[\\s\\p{Zs}]*((?:19|20)\\d{2})(?=[\\s\\p{Zs}]*(?:[:：.。．,，;；]|$))");
   private static final Pattern PAGES = Pattern.compile(
       "(?:(?:[:：])\\s*(" + PAGE_SEQUENCE + ")|(?:[,，])\\s*(\\d+[-－][\\s\\p{Zs}]*\\d+(?:[+＋]\\d+(?:[-－][\\s\\p{Zs}]*\\d+)?)*))"
           + "(?=\\s*(?:[.。．,，;；)\\]］\\[［]|$))");
+  private static final Pattern PAPER_PAGES = Pattern.compile("[\\s\\p{Zs}]*" + PAGES.pattern());
   private static final Pattern URL = Pattern.compile("(?i)\\b(?:https?://|www\\.)\\S+");
-  private static final Pattern ACCESS_DATE = Pattern.compile("[\\[［](\\d{4}-\\d{1,2}-\\d{1,2})[\\]］]");
 
   public List<ReferenceEntryModel> parse(List<ParagraphModel> paragraphs) {
     var result = new ArrayList<ReferenceEntryModel>();
@@ -47,40 +56,57 @@ public final class ReferenceParser {
         inReferences = false; continue;
       }
       if (!inReferences || isFormattingBlank(text)) continue;
-      Matcher number = NUMBER.matcher(text);
-      String numberValue = null;
-      int numberEnd = 0;
-      boolean numbered = number.find();
-      if (numbered) {
-        numberValue = number.group(1);
-        numberEnd = number.end();
-      } else {
-        numberValue = automaticNumber(paragraph);
-        numbered = numberValue != null;
+      var entryStarts = new ArrayList<Integer>();
+      entryStarts.add(0);
+      Matcher entryBreak = ENTRY_BREAK.matcher(rawText);
+      while (entryBreak.find()) entryStarts.add(entryBreak.end());
+      for (int i = 0; i < entryStarts.size(); i++) {
+        int start = entryStarts.get(i);
+        int end = i + 1 < entryStarts.size() ? entryStarts.get(i + 1) : rawText.length();
+        String entryRawText = rawText.substring(start, end);
+        parseEntry(result, paragraph, entryRawText, start);
       }
-      // Some Word documents contain a real bibliography but omit the required
-      // numeric labels. Count those entries so REF-05 reports the true count;
-      // the missing label is reported separately by REF-07.
-      if (!numbered && !isUnnumberedBibliographyEntry(text)) continue;
-      Matcher category = uniqueCategoryAfterContent(text, numberEnd, CATEGORY);
-      boolean hasCategory = category.find();
-      var fields = extractFields(text, numberEnd, category, hasCategory);
-      SourceAddress textSource = trimmedTextSource(paragraph.source(), rawText, text);
-      result.add(new ReferenceEntryModel(textSource, numbered ? numberValue : null, text,
-          hasCategory ? category.group(1) : null, !hasCategory,
-          fields.author(), fields.title(), fields.source(), fields.year(), fields.pages(),
-          fields.accessDate(), fields.url(), paragraph.numberingSeparatorSpaces(),
-          paragraph.numberingFormatTrailingSpaces(), paragraph.automaticNumberingActive() && numbered));
     }
     return List.copyOf(result);
   }
 
+  private static void parseEntry(List<ReferenceEntryModel> result, ParagraphModel paragraph,
+      String rawText, int entryStart) {
+    String text = rawText.trim();
+    if (isFormattingBlank(text)) return;
+    Matcher number = NUMBER.matcher(text);
+    String numberValue = null;
+    int numberEnd = 0;
+    boolean numbered = number.find();
+    if (numbered) {
+      numberValue = number.group(1);
+      numberEnd = number.end();
+    } else {
+      numberValue = entryStart == 0 ? automaticNumber(paragraph) : null;
+      numbered = numberValue != null;
+    }
+    // Some Word documents contain a real bibliography but omit the required
+    // numeric labels. Count those entries so REF-05 reports the true count;
+    // the missing label is reported separately by REF-07.
+    if (!numbered && !isUnnumberedBibliographyEntry(text)) return;
+    Matcher category = uniqueCategoryAfterContent(text, numberEnd, CATEGORY);
+    boolean hasCategory = category.find();
+    var fields = extractFields(text, numberEnd, category, hasCategory);
+    SourceAddress textSource = trimmedTextSource(paragraph.source(), rawText, text, entryStart);
+    result.add(new ReferenceEntryModel(textSource, numbered ? numberValue : null, text,
+        hasCategory ? normalizedCategory(category) : null, !hasCategory,
+        fields.author(), fields.title(), fields.source(), fields.year(), fields.pages(),
+        fields.accessDate(), fields.url(), paragraph.numberingSeparatorSpaces(),
+        paragraph.numberingFormatTrailingSpaces(),
+        entryStart == 0 && paragraph.automaticNumberingActive() && numbered));
+  }
+
   private static SourceAddress trimmedTextSource(SourceAddress paragraphSource, String rawText,
-      String trimmedText) {
+      String trimmedText, int entryStart) {
     int leadingCharacters = 0;
     while (leadingCharacters < rawText.length() && rawText.charAt(leadingCharacters) <= ' ')
       leadingCharacters++;
-    int start = paragraphSource.start() + leadingCharacters;
+    int start = paragraphSource.start() + entryStart + leadingCharacters;
     return new SourceAddress(paragraphSource.partName(), paragraphSource.elementPath(), start,
         start + trimmedText.length());
   }
@@ -162,7 +188,7 @@ public final class ReferenceParser {
     int bodyOffset = text.length() - body.length();
     int relativeCategoryStart = Math.max(0, categoryStart - bodyOffset);
     if (relativeCategoryStart > body.length()) return new Fields(null, null, null, null, null, null, null);
-    String authorAndTitle = trimPunctuation(body.substring(0, relativeCategoryStart));
+    String authorAndTitle = body.substring(0, relativeCategoryStart).trim();
     String author = null;
     String title = null;
     int separator = firstTitleSeparator(authorAndTitle);
@@ -172,29 +198,36 @@ public final class ReferenceParser {
     }
     String publication = trimPunctuation(body.substring(Math.min(body.length(), relativeCategoryStart +
         (category.end() - category.start()))));
-    Matcher accessDateMatcher = ACCESS_DATE.matcher(publication);
-    String accessDate = accessDateMatcher.find() ? accessDateMatcher.group(1) : null;
-    String bibliographicDetails = ACCESS_DATE.matcher(publication).replaceAll(" ");
-    Matcher urlMatcher = URL.matcher(bibliographicDetails);
-    String url = null;
-    if (urlMatcher.find()) url = trimUrl(urlMatcher.group());
-    bibliographicDetails = URL.matcher(bibliographicDetails).replaceAll(" ");
-    bibliographicDetails = trimPunctuation(bibliographicDetails);
+    var publicationText = ReferencePublicationText.parse(publication);
+    String url = publicationText.url();
+    String accessDate = publicationText.accessDate();
+    String bibliographicDetails = trimPunctuation(publicationText.bibliographicText());
 
-    Matcher yearMatcher = YEAR.matcher(bibliographicDetails);
+    String categoryValue = normalizedCategory(category);
+    boolean paperPublication = List.of("M", "C", "D", "R").contains(categoryValue.toUpperCase(Locale.ROOT));
+    Matcher yearMatcher = (paperPublication ? PAPER_YEAR : YEAR).matcher(bibliographicDetails);
     String year = yearMatcher.find() ? yearMatcher.group(1) : null;
     String source = year == null ? trimPunctuation(bibliographicDetails)
-        : trimPunctuation(bibliographicDetails.substring(0, yearMatcher.start()));
+        : trimPunctuation(bibliographicDetails.substring(0, yearMatcher.start(1)));
     String pages = null;
-    Matcher pagesMatcher = PAGES.matcher(bibliographicDetails);
-    while (pagesMatcher.find()) {
-      String pageValue = pagesMatcher.group(1) != null ? pagesMatcher.group(1) : pagesMatcher.group(2);
-      pages = pageValue.replace('－', '-').replace('＋', '+');
-    }
-    String categoryValue = category.group(1);
-    if (pages == null && categoryValue.equalsIgnoreCase("N")) {
+    if (paperPublication) {
+      if (year != null) {
+        Matcher pagesMatcher = PAPER_PAGES.matcher(bibliographicDetails);
+        pagesMatcher.region(yearMatcher.end(1), bibliographicDetails.length());
+        if (pagesMatcher.lookingAt()) {
+          String pageValue = pagesMatcher.group(1) != null ? pagesMatcher.group(1) : pagesMatcher.group(2);
+          pages = pageValue.replace('－', '-').replace('＋', '+');
+        }
+      }
+    } else if (categoryValue.equals("N")) {
       Matcher newspaperPageMatcher = NEWSPAPER_PAGE.matcher(bibliographicDetails);
       if (newspaperPageMatcher.find()) pages = newspaperPageMatcher.group(1);
+    } else {
+      Matcher pagesMatcher = PAGES.matcher(bibliographicDetails);
+      while (pagesMatcher.find()) {
+        String pageValue = pagesMatcher.group(1) != null ? pagesMatcher.group(1) : pagesMatcher.group(2);
+        pages = pageValue.replace('－', '-').replace('＋', '+');
+      }
     }
     if (categoryValue.equalsIgnoreCase("J/OL")) {
       source = emptyToNull(source);
@@ -203,6 +236,10 @@ public final class ReferenceParser {
     }
     return new Fields(emptyToNull(author), emptyToNull(title), emptyToNull(source), year, pages,
         accessDate, url);
+  }
+
+  private static String normalizedCategory(Matcher category) {
+    return Normalizer.normalize(category.group(1), Normalizer.Form.NFKC);
   }
 
   private static int firstTitleSeparator(String value) {
@@ -231,23 +268,6 @@ public final class ReferenceParser {
     String normalized = category.toUpperCase(Locale.ROOT);
     return normalized.contains("/OL") || normalized.equals("EB") || normalized.equals("DB")
         || normalized.equals("CP");
-  }
-
-  private static String trimUrl(String value) {
-    String result = value.trim();
-    while (!result.isEmpty() && ".。；;:：,，".indexOf(result.charAt(result.length() - 1)) >= 0)
-      result = result.substring(0, result.length() - 1);
-    if (result.endsWith(")") && count(result, '(') < count(result, ')'))
-      result = result.substring(0, result.length() - 1);
-    if (result.endsWith("）") && count(result, '（') < count(result, '）'))
-      result = result.substring(0, result.length() - 1);
-    return result;
-  }
-
-  private static int count(String value, char target) {
-    int count = 0;
-    for (int i = 0; i < value.length(); i++) if (value.charAt(i) == target) count++;
-    return count;
   }
 
   private record Fields(String author, String title, String source, String year, String pages,

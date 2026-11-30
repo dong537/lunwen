@@ -250,6 +250,7 @@ public final class CommentWriter {
           // 只有规则结果能定位到具体运行（w:r）时才着色。段落级规则（首行缩进、行距、空行等）
           // 的错误范围本来就是段落属性，给整段文字着色会制造大面积无关高亮。
           TextRange preciseRange = pointPlacement ? new TextRange(0, 0) : null;
+          TextRange referenceFieldsRange = null;
           for (CheckResult item : group) {
             if (pointPlacements.containsKey(item)) continue;
             TextRange candidate = preciseRange(paragraph, sourceElements.get(item), item);
@@ -257,11 +258,18 @@ public final class CommentWriter {
                 || candidate.end() - candidate.start() < preciseRange.end() - preciseRange.start())) {
               preciseRange = candidate;
             }
+            if (candidate != null && sourceElements.get(item) == paragraph
+                && "REF-04".equals(item.ruleId()) && "REFERENCE_FIELDS_MISSING".equals(item.reasonCode())) {
+              referenceFieldsRange = referenceFieldsRange == null ? candidate
+                  : new TextRange(Math.min(referenceFieldsRange.start(), candidate.start()),
+                      Math.max(referenceFieldsRange.end(), candidate.end()));
+            }
           }
           for (CheckResult item : group)
             if (!pointPlacements.containsKey(item)) highlight(paragraph, item, sourceElements.get(item));
           if (pointPlacement && pointPlacements.get(result).afterLeadingBreak())
             addPointAfterPageBreak(paragraph, nextId, pageStarts.leadingBreak(paragraph));
+          else if (referenceFieldsRange != null) addReferenceFieldsRange(paragraph, nextId, referenceFieldsRange);
           else addRange(paragraph, nextId, preciseRange);
           // 一个段落只插入一个批注；颜色取该段落最先发现的错误类型，批注正文会列出其余问题。
           String paraId = nextParaId(usedParaIds);
@@ -600,6 +608,26 @@ public final class CommentWriter {
         addZeroWidthAtSafeBoundary(paragraph, id, preciseRange.start());
       }
     }
+  }
+
+  private static void addReferenceFieldsRange(Element paragraph, int id, TextRange range)
+      throws AnchorException {
+    var mixedRuns = new ArrayList<Element>();
+    int offset = 0;
+    for (Element run : visibleRuns(paragraph)) {
+      int end = offset + visibleRunText(run).length();
+      boolean splitsBoundary = offset < range.start() && range.start() < end
+          || offset < range.end() && range.end() < end;
+      if (splitsBoundary) {
+        if (!canSplitVisibleRun(run)) throw new AnchorException("PRECISE_RANGE_COMPLEX_REFERENCE_RUN");
+        if (elementChildren(run).stream().anyMatch(child ->
+            List.of("tab", "br", "cr").contains(child.getLocalName()))) mixedRuns.add(run);
+      }
+      offset = end;
+    }
+    // Reuse the existing layout-control splitter without adding a highlight.
+    for (Element run : mixedRuns) splitAndHighlight(new TextRunRange(run, 0, 0), null);
+    addTextRange(paragraph, id, range.start(), range.end());
   }
 
   private static void addZeroWidthAtSafeBoundary(Element paragraph, int id, int offset)
@@ -1813,7 +1841,10 @@ public final class CommentWriter {
     if (missingFieldsStart < 0) return "这条参考文献字段不完整，请按文献类型补齐实际缺少的字段。";
     String missingFields = actual.substring(missingFieldsStart + marker.length()).strip();
     if (missingFields.isEmpty()) return "这条参考文献字段不完整，请按文献类型补齐实际缺少的字段。";
-    return "这条参考文献缺少" + missingFields + "，请补齐。";
+    Matcher number = Pattern.compile("^[\\s\\p{Zs}]*([\\[［]\\d+[\\]］])")
+        .matcher(actual.substring(0, missingFieldsStart));
+    String subject = number.find() ? "参考文献" + number.group(1) : "这条参考文献";
+    return subject + "缺少" + missingFields + "，请补齐。";
   }
 
   private static String referenceNumberSpacingSuggestion(CheckResult result) {

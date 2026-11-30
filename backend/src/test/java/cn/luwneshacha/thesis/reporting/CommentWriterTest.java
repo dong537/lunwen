@@ -596,7 +596,7 @@ class CommentWriterTest {
 
     try (ZipFile zip = new ZipFile(target.toFile())) {
       String comments = new String(zip.getInputStream(zip.getEntry("word/comments.xml")).readAllBytes(), StandardCharsets.UTF_8);
-      assertTrue(comments.contains("这条参考文献缺少出版年份、页码，请补齐。"), comments);
+      assertTrue(comments.contains("参考文献[10]缺少出版年份、页码，请补齐。"), comments);
       assertFalse(comments.contains("补齐作者、题名、来源、年份和页码"), comments);
     }
   }

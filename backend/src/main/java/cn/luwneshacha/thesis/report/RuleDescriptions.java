@@ -303,6 +303,7 @@ public final class RuleDescriptions {
       case "REFERENCE_NUMBER_INVALID" -> "参考文献编号格式不正确";
       case "REFERENCE_NUMBER_SPACING_MISMATCH" -> "参考文献编号与文献内容之间不是一个普通半角空格";
       case "REFERENCE_PAGE_RANGE_SPACING" -> "页码范围连接号两侧有多余空格";
+      case "REFERENCE_FIELDS_MISSING" -> "参考文献著录字段不完整或无效：" + referenceMissingFields(result);
       case "REFERENCE_ORDER_MISMATCH" -> "参考文献顺序与正文首次引用顺序不一致";
       case "SECTION_TITLE_BLANK_LINE_MISSING" -> "标题与正文之间没有空一行";
       case "TABLE_CAPTION_NOT_CENTERED" -> "表题没有居中";
@@ -334,6 +335,8 @@ public final class RuleDescriptions {
     }
     if ("REFERENCE_PAGE_RANGE_SPACING".equals(result.reasonCode()))
       return "请删除页码范围连接号两侧的空格，写成“140-145”这样的格式。";
+    if ("REFERENCE_FIELDS_MISSING".equals(result.reasonCode()))
+      return "请按该文献类型补齐或修正：" + referenceMissingFields(result) + "。";
     if ("KEYWORD_LABEL_MISMATCH".equals(result.reasonCode()))
       return "将“关键字：”改为“关键词：”；保留后面的关键词，并检查末尾不要有标点。";
     if ("REFERENCE_NUMBER_SPACING_MISMATCH".equals(result.reasonCode())) {
@@ -580,6 +583,14 @@ public final class RuleDescriptions {
       case "ZH-01-ALIGNMENT", "EN-01-ALIGNMENT", "TOC-01-ALIGNMENT", "REF-01-ALIGNMENT", "END-01-ALIGNMENT", "APP-02-ALIGNMENT" -> "将标题段落设为居中。";
       default -> unknownSuggestion(result);
     };
+  }
+
+  private static String referenceMissingFields(CheckResult result) {
+    String actual = result.actual();
+    String marker = "；缺少";
+    int start = actual == null ? -1 : actual.lastIndexOf(marker);
+    String fields = start < 0 ? "" : actual.substring(start + marker.length()).strip();
+    return fields.isEmpty() ? "该文献类型要求的著录字段" : fields;
   }
 
   private static String tableBorderSuggestion(CheckResult result) {

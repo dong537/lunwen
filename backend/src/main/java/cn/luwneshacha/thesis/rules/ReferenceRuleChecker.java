@@ -1,8 +1,12 @@
 package cn.luwneshacha.thesis.rules;
 
 import cn.luwneshacha.thesis.document.ReferenceEntryModel;
+import cn.luwneshacha.thesis.document.ReferencePublicationText;
 import cn.luwneshacha.thesis.document.ParsedDocument;
 import cn.luwneshacha.thesis.document.SourceAddress;
+import java.text.Normalizer;
+import java.time.DateTimeException;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -11,8 +15,13 @@ import java.util.regex.Pattern;
 
 final class ReferenceRuleChecker implements RuleModule {
   private static final Pattern JOURNAL_ISSUE = Pattern.compile(
-      "((?:19|20)\\d{2})\\s*[,，]\\s*(?:\\d+\\s*)?[（(]\\s*\\d+\\s*[）)]\\s*[:：]");
-  private static final Pattern JOURNAL_CATEGORY = Pattern.compile("[\\[［]J[\\]］]", Pattern.CASE_INSENSITIVE);
+      "((?:19|20)\\d{2})\\s*[,，]\\s*(?:\\d+\\s*)?[（(]\\s*\\d+\\s*[）)](?=[\\s\\p{Zs}]*(?:[:：.。．,，;；]|$))");
+  private static final Pattern CATEGORY_MARKER = Pattern.compile(
+      "[\\[［]([A-ZＡ-Ｚ]+(?:[/／][A-ZＡ-Ｚ]+)?)[\\]］](?=[\\s\\p{Zs}]*(?:[.。．]|//|$))");
+  private static final Pattern NEWSPAPER_DATE = Pattern.compile(
+      "(?<![\\d-－])((?:19|20)\\d{2})[-－](\\d{1,2})[-－](\\d{1,2})(?![\\d-－])");
+  private static final Pattern NEWSPAPER_EDITION = Pattern.compile(
+      "[\\s\\p{Zs}]*[（(](\\d{1,3})[）)]");
   private static final Pattern TEXTUAL_REFERENCE_NUMBER = Pattern.compile("^\\s*[\\[［](\\d+)[\\]］](.*)$", Pattern.DOTALL);
   private static final Pattern PAGE_RANGE_SPACING = Pattern.compile(
       "\\d+(?:[\\s\\p{Zs}]+[-－]|[-－][\\s\\p{Zs}]+)\\d+");
@@ -145,17 +154,19 @@ final class ReferenceRuleChecker implements RuleModule {
     boolean online = category.endsWith("/OL");
     if (online) {
       require(missing, "网络地址", reference.urlText());
-      if (reference.accessDateText() == null || !reference.accessDateText().matches("\\d{4}-\\d{2}-\\d{2}"))
-        missing.add("访问日期");
+      checkAccessDate(missing, reference.accessDateText());
       if (category.startsWith("J/")) {
         require(missing, "期刊来源", reference.sourceText());
         require(missing, "出版年份", reference.yearText());
         require(missing, "页码", reference.pagesText());
       }
+    } else if (category.equals("N")) {
+      require(missing, "报纸名", reference.sourceText());
+      checkNewspaperPublication(missing, reference);
     } else {
-      require(missing, "出版来源", reference.sourceText());
+      require(missing, category.equals("J") ? "期刊来源（刊名）" : "出版来源", reference.sourceText());
       require(missing, "出版年份", reference.yearText());
-      if (category.equals("J") || category.equals("N")
+      if (category.equals("J")
           || category.equals("M") || category.equals("D")
           || category.equals("C") || category.equals("R"))
         require(missing, "页码", reference.pagesText());
@@ -188,13 +199,62 @@ final class ReferenceRuleChecker implements RuleModule {
   }
 
   private static boolean hasJournalIssue(ReferenceEntryModel reference) {
-    String text = reference.text();
-    if (text == null) return false;
-    Matcher marker = JOURNAL_CATEGORY.matcher(text);
-    if (!marker.find()) return false;
-    Matcher issue = JOURNAL_ISSUE.matcher(text.substring(marker.end()));
+    String publication = publicationStructure(reference);
+    if (publication == null) return false;
+    Matcher issue = JOURNAL_ISSUE.matcher(publication);
     while (issue.find()) if (issue.group(1).equals(reference.yearText())) return true;
     return false;
+  }
+
+  private static void checkAccessDate(List<String> missing, String date) {
+    if (date == null || date.isBlank()) {
+      missing.add("访问日期");
+      return;
+    }
+    if (!date.matches("\\d{4}-\\d{2}-\\d{2}") || !isValidDate(date))
+      missing.add("有效访问日期（当前“" + date + "”无效）");
+  }
+
+  private static void checkNewspaperPublication(List<String> missing, ReferenceEntryModel reference) {
+    String publication = publicationStructure(reference);
+    Matcher date = NEWSPAPER_DATE.matcher(publication == null ? "" : publication);
+    if (!date.find()) {
+      missing.add("出版日期（YYYY-MM-DD）");
+      missing.add("版次（用圆括号标示）");
+      return;
+    }
+    String dateText = date.group();
+    if (!isValidDate(dateText.replace('－', '-')))
+      missing.add("有效出版日期（当前“" + dateText + "”无效）");
+    Matcher edition = NEWSPAPER_EDITION.matcher(publication);
+    edition.region(date.end(), publication.length());
+    if (!edition.lookingAt()) missing.add("版次（用圆括号标示）");
+    else if (edition.group(1).chars().allMatch(character -> character == '0'))
+      missing.add("有效版次（当前“" + edition.group(1) + "”无效）");
+  }
+
+  private static boolean isValidDate(String value) {
+    String[] parts = value.split("-");
+    if (parts.length != 3) return false;
+    try {
+      int year = Integer.parseInt(parts[0]);
+      if (year <= 0) return false;
+      LocalDate.of(year, Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+      return true;
+    } catch (DateTimeException | NumberFormatException error) {
+      return false;
+    }
+  }
+
+  private static String publicationStructure(ReferenceEntryModel reference) {
+    if (reference.text() == null) return null;
+    Matcher marker = CATEGORY_MARKER.matcher(reference.text());
+    while (marker.find()) {
+      String category = Normalizer.normalize(marker.group(1), Normalizer.Form.NFKC);
+      if (!category.equals(reference.category())) continue;
+      return ReferencePublicationText.parse(reference.text().substring(marker.end())).bibliographicText();
+    }
+    return null;
   }
 
   private static void checkPageRangeSpacing(List<CheckResult> results, ReferenceEntryModel reference) {

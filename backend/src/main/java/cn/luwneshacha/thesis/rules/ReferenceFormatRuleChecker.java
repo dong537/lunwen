@@ -3,7 +3,9 @@ package cn.luwneshacha.thesis.rules;
 import cn.luwneshacha.thesis.document.ParagraphModel;
 import cn.luwneshacha.thesis.document.ParsedDocument;
 import cn.luwneshacha.thesis.document.RunModel;
+import cn.luwneshacha.thesis.document.SourceAddress;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 /** Applies the shared font, size, and line-spacing contract to references. */
@@ -28,6 +30,7 @@ final class ReferenceFormatRuleChecker implements RuleModule {
     int sizeUnknown = 0;
     int lineCandidates = 0;
     int lineUnknown = 0;
+    var checkedParagraphs = new HashSet<SourceAddress>();
     for (var reference : document.references()) {
       var paragraph = document.paragraphs().stream()
           .filter(candidate -> sameSource(candidate, reference.source()))
@@ -41,6 +44,7 @@ final class ReferenceFormatRuleChecker implements RuleModule {
         lineUnknown++;
         continue;
       }
+      if (!checkedParagraphs.add(paragraph.source())) continue;
       if (paragraph.runs().isEmpty()) {
         fontCandidates++;
         fontUnknown++;
