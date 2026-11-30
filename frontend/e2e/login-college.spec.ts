@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const colleges = [
   { code: 'PETROLEUM_ENGINEERING', name: '石油工程学院' },
@@ -162,6 +162,54 @@ async function chooseCollege(page: Page, name: string) {
   await expect(college).toHaveAttribute('aria-expanded', 'false')
 }
 
+async function expectReachable(control: Locator) {
+  await control.scrollIntoViewIfNeeded()
+  await expect
+    .poll(() =>
+      control.evaluate((element) => {
+        const rect = element.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) return Number.POSITIVE_INFINITY
+        return Math.max(
+          0,
+          -rect.left,
+          -rect.top,
+          rect.right - window.innerWidth,
+          rect.bottom - window.innerHeight,
+        )
+      }),
+    )
+    .toBeLessThanOrEqual(1)
+  if (!(await control.isEnabled())) return
+  expect(
+    await control.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+      return hit !== null && (element === hit || element.contains(hit))
+    }),
+  ).toBe(true)
+}
+
+async function expectReadableControls(page: Page) {
+  const username = page.getByLabel('账号', { exact: true })
+  const login = page.getByRole('button', { name: '登录', exact: true })
+  await expectReachable(username)
+  expect(
+    await username.evaluate((element) => {
+      const input = element as HTMLInputElement
+      const scale = input.getBoundingClientRect().height / input.offsetHeight
+      return Number.parseFloat(getComputedStyle(input).fontSize) * scale
+    }),
+  ).toBeGreaterThanOrEqual(13)
+  await expectReachable(page.getByLabel('密码', { exact: true }))
+  await expectReachable(login)
+  const loginBox = await login.boundingBox()
+  expect(loginBox).not.toBeNull()
+  expect(loginBox?.height ?? 0).toBeGreaterThanOrEqual(40)
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
+  ).toBe(false)
+}
+
 test.afterEach(async ({ page }, testInfo) => {
   await page.screenshot({
     path: testInfo.outputPath('login-college.png'),
@@ -178,7 +226,7 @@ test('登录页从服务端加载学院，键盘选择后携带学院并阻止�
   const fixture = await installLogin(page)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/login')
-  await expect(page).toHaveTitle('登录 - 论文审核平台')
+  await expect(page).toHaveTitle('登录 - 论文格式审核平台')
   const college = page.getByRole('combobox', { name: '学院', exact: true })
   await expect(college).toBeEnabled()
   await college.focus()
@@ -214,6 +262,50 @@ test('登录页从服务端加载学院，键盘选择后携带学院并阻止�
   await expect(page).toHaveURL(new URL('/admin', page.url()).href)
   await expect(page.getByText('启用学生', { exact: true })).toBeVisible()
   expect(fixture.requests).toHaveLength(1)
+  expect(fixture.unexpected).toEqual([])
+  expect(fixture.runtimeErrors).toEqual([])
+})
+
+test('新登录页面的图片和背景正常显示，忘记密码提供真实恢复途径', async ({ page }) => {
+  const fixture = await installLogin(page)
+  const assets = [
+    '/login-bg.jpg',
+    '/login-cap.png',
+    '/login-deco-logo.png',
+    '/login-deco-slogan.png',
+    '/login-deco-cube.png',
+    '/login-deco-motto.png',
+  ]
+  const loaded = new Map<string, number>()
+  page.on('response', (response) => {
+    const path = new URL(response.url()).pathname
+    if (assets.includes(path)) loaded.set(path, response.status())
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/login')
+  await expect(page.getByRole('heading', { name: '论文格式审核平台', exact: true })).toBeVisible()
+  await expect(page.getByLabel('账号', { exact: true })).toBeVisible()
+  await expect.poll(() => assets.every((asset) => loaded.get(asset) === 200)).toBe(true)
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Array.from(document.images).every(
+          (image) => image.complete && image.naturalWidth > 0 && image.naturalHeight > 0,
+        ),
+      ),
+    )
+    .toBe(true)
+  expect(
+    await page.evaluate(() =>
+      Array.from(document.querySelectorAll('*')).some((element) =>
+        getComputedStyle(element).backgroundImage.includes('/login-bg.jpg'),
+      ),
+    ),
+  ).toBe(true)
+  await page.getByRole('button', { name: '忘记密码？', exact: true }).click()
+  await expect(page.getByText('请联系学院管理员重置密码。', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(new URL('/login', page.url()).href)
+  expect(fixture.requests).toEqual([])
   expect(fixture.unexpected).toEqual([])
   expect(fixture.runtimeErrors).toEqual([])
 })
@@ -382,6 +474,7 @@ for (const size of [
         () => document.documentElement.scrollWidth > window.innerWidth + 1,
       )
       expect(overflow).toBe(false)
+      await expectReadableControls(page)
       await page.screenshot({
         path: testInfo.outputPath('responsive-form.png'),
         fullPage: true,
@@ -393,6 +486,61 @@ for (const size of [
       await expect(page).toHaveURL(new URL('/admin', page.url()).href)
       expect(fixture.runtimeErrors).toEqual([])
       expect(fixture.unexpected).toEqual([])
+    },
+  )
+}
+
+for (const viewport of [
+  { width: 1440, height: 480, zoom: 1 },
+  { width: 1024, height: 600, zoom: 1 },
+  { width: 320, height: 640, zoom: 1 },
+  { width: 375, height: 667, zoom: 1 },
+  { width: 1440, height: 900, zoom: 2 },
+]) {
+  test(
+    '登录错误与恢复在' +
+      viewport.width +
+      '×' +
+      viewport.height +
+      '视口及' +
+      viewport.zoom * 100 +
+      '%缩放可见且可操作',
+    async ({ page }, testInfo) => {
+      const fixture = await installLogin(page)
+      fixture.setDirectoryState('error')
+      await page.setViewportSize({ width: viewport.width, height: viewport.height })
+      await page.goto('/login')
+      if (viewport.zoom !== 1)
+        await page.evaluate((zoom) => {
+          document.documentElement.style.zoom = String(zoom)
+        }, viewport.zoom)
+      await fillCredentials(page)
+      const directoryError = page.getByRole('alert').filter({ hasText: '学院列表暂时无法加载' })
+      await expect(directoryError).toBeVisible()
+      await expect(page.getByRole('button', { name: '登录', exact: true })).toBeDisabled()
+      const retry = page.getByRole('button', { name: '重试', exact: true })
+      await expectReachable(retry)
+      await expectReadableControls(page)
+      fixture.setDirectoryState('ready')
+      await retry.click()
+      await chooseCollege(page, '智能制造与控制工程学院')
+      await page.getByRole('button', { name: '登录', exact: true }).click()
+      await expect(page.getByRole('alert').filter({ hasText: '学院选择与账号不匹配' })).toBeVisible()
+      await expectReadableControls(page)
+      await page.screenshot({
+        path: testInfo.outputPath('login-error-viewport.png'),
+        fullPage: true,
+        animations: 'disabled',
+      })
+      await chooseCollege(page, '教育与艺术学院')
+      await page.getByRole('button', { name: '登录', exact: true }).click()
+      await expect(page).toHaveURL(new URL('/admin', page.url()).href)
+      expect(fixture.requests.map((input) => input.collegeCode)).toEqual([
+        'SMART_MANUFACTURING_CONTROL',
+        'EDUCATION_ARTS',
+      ])
+      expect(fixture.unexpected).toEqual([])
+      expect(fixture.runtimeErrors).toEqual([])
     },
   )
 }

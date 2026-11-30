@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { Alert, Button, Space, Spin, Typography } from 'antd'
 import { ApiError } from './api/http'
 
-const SITE_TITLE = '论文审核平台'
+const SITE_TITLE = '论文格式审核平台'
 
 export function useDocumentTitle(title: string) {
   useEffect(() => {

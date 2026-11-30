@@ -187,7 +187,7 @@ function Shell() {
           {!collapsed && (
             <span>
               <Typography.Text strong style={{ color: '#fff' }}>
-                论文审核平台
+                论文格式审核平台
               </Typography.Text>
               <br />
               <Typography.Text style={{ fontSize: 11, color: 'rgba(255,255,255,0.65)' }}>

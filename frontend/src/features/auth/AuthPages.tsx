@@ -7,6 +7,7 @@ import {
   Avatar,
   Button,
   Card,
+  ConfigProvider,
   Descriptions,
   Form,
   Input,
@@ -15,9 +16,10 @@ import {
   Select,
   Space,
   Tag,
+  theme,
   Typography,
 } from 'antd'
-import { CheckCircleOutlined, UserOutlined } from '@ant-design/icons'
+import { LockOutlined, UserOutlined } from '@ant-design/icons'
 import { api } from '../../shared/api/http'
 import type { User } from '../../shared/api/contracts'
 import { ApiAlert, CenterSpin, PageHeader, useDocumentTitle } from '../../shared/ui'
@@ -49,123 +51,162 @@ export function LoginPage() {
   if (loading) return <CenterSpin />
   if (user) return <Navigate to={homeFor(user.role)} replace />
   return (
-    <div className="login-page">
-      <div className="login-wrap">
-        <aside className="login-brand" aria-label="平台介绍">
-          <img className="login-brand-mark" src="/brand-cap.svg" alt="" />
-          <Typography.Title level={3} className="login-brand-title">
-            论文审核平台
-          </Typography.Title>
-          <Typography.Paragraph className="login-brand-school">
-            山东石油化工学院
-          </Typography.Paragraph>
-          <ul className="login-brand-points">
-            <li>
-              <CheckCircleOutlined aria-hidden="true" />
-              在线提交论文，版本自动留存
-            </li>
-            <li>
-              <CheckCircleOutlined aria-hidden="true" />
-              实时跟踪审核进度与问题统计
-            </li>
-            <li>
-              <CheckCircleOutlined aria-hidden="true" />
-              下载批注稿与 Word 检查报告
-            </li>
-          </ul>
-        </aside>
-        <div className="login-form">
-          <Typography.Title level={5}>登录账号</Typography.Title>
-          <ApiAlert error={error} retry={refresh} />
-          <Form
-            layout="vertical"
-            onFinish={() => {
-              if (collegesAvailable && !login.isPending && username.trim() && password)
-                login.mutate()
-            }}
-          >
-            <Form.Item
-              label="学院"
-              htmlFor="login-college"
-              extra={<span id="login-college-help">校级管理员及未分配学院的账号可不选。</span>}
+    <div className="login-page login-dark login-scene">
+      <div className="login-stage" aria-hidden="true" />
+      <img className="login-deco login-deco-logo" src="/login-deco-logo.png" alt="" />
+      <div className="login-deco login-deco-slogan" aria-hidden="true">
+        <img src="/login-deco-slogan.png" alt="" />
+        <i className="login-slogan-line" />
+      </div>
+      <img className="login-deco login-deco-cube" src="/login-deco-cube.png" alt="" />
+      <img className="login-deco login-deco-motto" src="/login-deco-motto.png" alt="" />
+      <div className="login-shell">
+        <ConfigProvider
+          theme={{
+            algorithm: theme.darkAlgorithm,
+            token: {
+              colorPrimary: '#3ad9f5',
+              colorInfo: '#4f7cff',
+              colorBgBase: '#070d1c',
+              colorTextBase: '#e8f0ff',
+              colorBgContainer: 'rgba(10, 20, 40, 0.55)',
+              colorBgElevated: '#101c33',
+              colorBorder: 'rgba(110, 160, 230, 0.3)',
+              borderRadius: 10,
+              controlHeight: 44,
+            },
+            components: {
+              Input: {
+                colorBgContainer: 'rgba(10, 20, 40, 0.55)',
+                hoverBorderColor: 'rgba(130, 190, 255, 0.55)',
+                activeBorderColor: '#45dcff',
+              },
+              Select: {
+                colorBgContainer: 'rgba(10, 20, 40, 0.55)',
+                optionSelectedBg: 'rgba(69, 220, 255, 0.14)',
+              },
+              Form: { labelColor: '#c2d3f0' },
+            },
+          }}
+        >
+          <div className="login-card">
+            <div className="login-head">
+              <img className="login-cap" src="/login-cap.png" alt="" width={84} height={84} />
+              <Typography.Title level={2} className="login-title">
+                论文格式审核平台
+              </Typography.Title>
+              <div className="login-school">山东石油化工学院</div>
+              <span className="login-title-line" aria-hidden="true" />
+              <Typography.Title level={4} className="sr-only">
+                登录账号
+              </Typography.Title>
+            </div>
+            <ApiAlert error={error} retry={refresh} />
+            <Form
+              layout="vertical"
+              onFinish={() => {
+                if (collegesAvailable && !login.isPending && username.trim() && password)
+                  login.mutate()
+              }}
             >
-              <Select
-                id="login-college"
-                aria-describedby="login-college-help"
-                allowClear={{ label: '清空学院' }}
-                virtual={false}
-                value={collegeCode}
-                onChange={(value) => {
-                  setCollegeCode(value)
-                  login.reset()
-                }}
-                options={colleges.data?.map((college) => ({
-                  value: college.code,
-                  label: college.name,
-                }))}
-                placeholder="请选择学院"
-                loading={colleges.isFetching}
-                disabled={!collegesAvailable || login.isPending}
-                style={{ width: '100%' }}
-              />
-              {colleges.isPending && <span role="status">正在加载学院…</span>}
-              <ApiAlert error={colleges.error} retry={() => void colleges.refetch()} />
-              {colleges.isSuccess && !colleges.data.length && (
-                <Alert
-                  type="warning"
-                  showIcon
-                  title="暂无可用学院，请重试或联系管理员。"
-                  action={
-                    <Button size="small" onClick={() => void colleges.refetch()}>
-                      重试
-                    </Button>
-                  }
-                />
-              )}
-            </Form.Item>
-            <Form.Item label="账号" htmlFor="login-username">
-              <Input
-                id="login-username"
-                value={username}
-                onChange={(event) => {
-                  setUsername(event.target.value)
-                  login.reset()
-                }}
-                autoComplete="username"
-                maxLength={32}
-                autoFocus
-                disabled={login.isPending}
-              />
-            </Form.Item>
-            <Form.Item label="密码" htmlFor="login-password">
-              <Input.Password
-                id="login-password"
-                value={password}
-                onChange={(event) => {
-                  setPassword(event.target.value)
-                  login.reset()
-                }}
-                autoComplete="current-password"
-                maxLength={256}
-                disabled={login.isPending}
-              />
-            </Form.Item>
-            <ApiAlert error={login.error} />
-            <Form.Item>
-              <Button
-                type="primary"
-                htmlType="submit"
-                aria-label="登录"
-                aria-busy={login.isPending}
-                block
-                loading={login.isPending}
-                disabled={!username.trim() || !password || !collegesAvailable}
+              <Form.Item
+                label="学院"
+                htmlFor="login-college"
+                extra={<span id="login-college-help">校级管理员及未分配学院的账号可不选。</span>}
               >
-                登录
-              </Button>
-            </Form.Item>
-          </Form>
-        </div>
+                <Select
+                  id="login-college"
+                  aria-describedby="login-college-help"
+                  classNames={{ popup: { root: 'login-select-popup' } }}
+                  allowClear={{ label: '清空学院' }}
+                  virtual={false}
+                  value={collegeCode}
+                  onChange={(value) => {
+                    setCollegeCode(value)
+                    login.reset()
+                  }}
+                  options={colleges.data?.map((college) => ({
+                    value: college.code,
+                    label: college.name,
+                  }))}
+                  placeholder="请选择学院"
+                  loading={colleges.isFetching}
+                  disabled={!collegesAvailable || login.isPending}
+                  style={{ width: '100%' }}
+                />
+                {colleges.isPending && <span role="status">正在加载学院…</span>}
+                <ApiAlert error={colleges.error} retry={() => void colleges.refetch()} />
+                {colleges.isSuccess && !colleges.data.length && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title="暂无可用学院，请重试或联系管理员。"
+                    action={
+                      <Button size="small" onClick={() => void colleges.refetch()}>
+                        重试
+                      </Button>
+                    }
+                  />
+                )}
+              </Form.Item>
+              <Form.Item label="账号" htmlFor="login-username">
+                <Input
+                  id="login-username"
+                  prefix={<UserOutlined className="login-field-icon" />}
+                  value={username}
+                  onChange={(event) => {
+                    setUsername(event.target.value)
+                    login.reset()
+                  }}
+                  autoComplete="username"
+                  maxLength={32}
+                  autoFocus
+                  disabled={login.isPending}
+                  placeholder="请输入账号"
+                />
+              </Form.Item>
+              <Form.Item label="密码" htmlFor="login-password">
+                <Input.Password
+                  id="login-password"
+                  prefix={<LockOutlined className="login-field-icon" />}
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value)
+                    login.reset()
+                  }}
+                  autoComplete="current-password"
+                  maxLength={256}
+                  disabled={login.isPending}
+                  placeholder="请输入密码"
+                />
+              </Form.Item>
+              <ApiAlert error={login.error} />
+              <Form.Item className="login-submit">
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  aria-label="登录"
+                  aria-busy={login.isPending}
+                  block
+                  loading={login.isPending}
+                  disabled={!username.trim() || !password || !collegesAvailable}
+                >
+                  登录
+                </Button>
+              </Form.Item>
+            </Form>
+            <button
+              type="button"
+              className="login-forgot"
+              onClick={() => void message.info('请联系学院管理员重置密码。')}
+            >
+              忘记密码？
+            </button>
+            <div className="login-divider" aria-hidden="true" />
+            <p className="login-motto">严谨治学 | 勇于创新 | 服务社会 | 追求卓越</p>
+            <p className="login-motto login-motto-sub">论文连接世界 · 知识成就未来</p>
+          </div>
+        </ConfigProvider>
       </div>
     </div>
   )
