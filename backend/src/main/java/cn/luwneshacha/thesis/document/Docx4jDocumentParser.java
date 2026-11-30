@@ -45,6 +45,10 @@ import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
 public final class Docx4jDocumentParser {
+  private static final String CHAPTER_NUMBER = "[0-9一二三四五六七八九十百千零〇]+";
+  private static final String CHAPTER_WHITESPACE = "[\\s\\p{Zs}\\u200B\\u200C\\u200D\\u2060\\uFEFF]+";
+  private static final Pattern CHAPTER_CONTENTS_ENTRY = Pattern.compile(
+      ".+(?:\\.{2,}|……+|\\t|[\\p{Zs}]{2,})\\s*\\d+$", Pattern.DOTALL);
   private static final Set<String> BLANK_PARAGRAPH_NON_TEXT_CHILDREN = Set.of(
       "pPr", "bookmarkStart", "bookmarkEnd", "commentRangeStart", "commentRangeEnd",
       "proofErr", "permStart", "permEnd", "moveFromRangeStart", "moveFromRangeEnd",
@@ -1085,18 +1089,27 @@ public final class Docx4jDocumentParser {
       throw new IllegalArgumentException("paragraph structure mismatch while reading chapter breaks");
     var resolver = pkg.getMainDocumentPart().getPropertyResolver();
     for (int i = 0; i < elements.size(); i++) {
-      String text = paragraphs.get(i).runs().stream().map(RunModel::text).reduce("", String::concat).trim();
-      if (containsGeneratedTocField(elements.get(i))) continue;
       ParagraphModel paragraphModel = paragraphs.get(i);
+      if (paragraphModel.generatedTocField() || hasChapterContentsStyle(paragraphModel)
+          || insideTableCell(elements.get(i)) || paragraphModel.insideTextBox()) continue;
+      String originalText = paragraphModel.runs().stream().map(RunModel::text).reduce("", String::concat);
+      int textStart = 0;
+      int textEnd = originalText.length();
+      while (textStart < textEnd && chapterWhitespace(originalText.charAt(textStart))) textStart++;
+      while (textEnd > textStart && chapterWhitespace(originalText.charAt(textEnd - 1))) textEnd--;
+      String text = originalText.substring(textStart, textEnd);
+      boolean literalChapter = text.replaceAll(CHAPTER_WHITESPACE, "").matches("^第" + CHAPTER_NUMBER + "章.+$");
       boolean automaticChapter = paragraphModel.automaticNumberingActive()
           && Integer.valueOf(0).equals(paragraphModel.outlineLevel())
           && paragraphModel.numberingLabel() != null
-          && paragraphModel.numberingLabel().replaceAll("\\s+", "")
-              .matches("(?:[0-9]+|第[0-9]+章)");
-      String chapterText = automaticChapter && !text.matches("^第[0-9一二三四五六七八九十百千零〇]+章\\s+.*")
+          && paragraphModel.numberingLabel().replaceAll(CHAPTER_WHITESPACE, "")
+              .matches("(?:" + CHAPTER_NUMBER + "|第" + CHAPTER_NUMBER + "章)");
+      String chapterText = automaticChapter && !literalChapter
           ? "第" + automaticChapterNumber(paragraphModel.numberingLabel()) + "章 " + text : text;
-      boolean numberedChapter = chapterText.matches("^第[0-9一二三四五六七八九十百千零〇]+章\\s+.*")
-          && !text.matches(".*(?:\\.{2,}|……+)\\s*\\d+\\s*$");
+      boolean numberedChapter = (automaticChapter || literalChapter
+          && (text.matches("^第" + CHAPTER_NUMBER + "章[\\s\\p{Zs}]+.*")
+              || Integer.valueOf(0).equals(paragraphModel.outlineLevel()) || hasChapterHeadingStyle(paragraphModel)))
+          && !text.matches(".*[；;。]$") && !CHAPTER_CONTENTS_ENTRY.matcher(text).matches();
       boolean mainAppendixTitle = text.codePoints()
           .filter(codePoint -> !Character.isWhitespace(codePoint) && !Character.isSpaceChar(codePoint))
           .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
@@ -1109,13 +1122,33 @@ public final class Docx4jDocumentParser {
           && effectivePPr.getPageBreakBefore().isVal();
       if (i > 0) pageBreak |= startsOnNewPage((P) sourceParagraphs.get(i - 1));
       pageBreak |= startsWithPageBreak(elements.get(i));
-      result.add(new HeadingBreakModel(new SourceAddress("word/document.xml", paragraphPaths.get(i), 0, chapterText.length()), chapterText, pageBreak));
+      // Generated numbering is display text, not part of the original source range.
+      result.add(new HeadingBreakModel(new SourceAddress("word/document.xml", paragraphPaths.get(i), textStart, textEnd), chapterText, pageBreak));
     }
     return List.copyOf(result);
   }
 
+  private static boolean chapterWhitespace(int value) {
+    return Character.isWhitespace(value) || Character.isSpaceChar(value)
+        || XmlPartSupport.isInvisibleFormattingWhitespace(value);
+  }
+
+  private static boolean hasChapterHeadingStyle(ParagraphModel paragraph) {
+    for (String style : new String[] {paragraph.paragraphStyleId(), paragraph.paragraphStyleName()}) {
+      if (style != null && style.replaceAll(CHAPTER_WHITESPACE, "").matches("(?i)(?:heading|标题)1")) return true;
+    }
+    return false;
+  }
+
+  private static boolean hasChapterContentsStyle(ParagraphModel paragraph) {
+    for (String style : new String[] {paragraph.paragraphStyleId(), paragraph.paragraphStyleName()}) {
+      if (style != null && style.replaceAll(CHAPTER_WHITESPACE, "").matches("(?i)(?:toc|目录)[1-3]")) return true;
+    }
+    return false;
+  }
+
   private static String automaticChapterNumber(String numberingLabel) {
-    String compact = numberingLabel == null ? "" : numberingLabel.replaceAll("\\s+", "");
+    String compact = numberingLabel == null ? "" : numberingLabel.replaceAll(CHAPTER_WHITESPACE, "");
     if (compact.startsWith("第") && compact.endsWith("章"))
       return compact.substring(1, compact.length() - 1);
     return compact;

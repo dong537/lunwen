@@ -305,21 +305,21 @@ final class SectionLayoutRuleChecker implements RuleModule {
       ParsedDocument document, Counter evidence) {
     for (HeadingBreakModel chapter : document.chapterBreaks()) {
       int number = chapterNumber(chapter.text());
-      if (number <= 1 || isContentsChapter(chapter, document)) continue;
+      if (number < 1 || isContentsChapter(chapter, document)) continue;
       if (chapter.explicitBreak()) {
         evidence.record(true);
         continue;
       }
       if (renderedLayout != null && renderedLayout.matchesSource(document.sourceSha256())) {
         String previous = previousSubstantiveParagraph(chapter, document);
-        var layout = renderedLayout.chapterStart(chapter.text(), previous);
+        var layout = renderedLayout.chapterStart(renderedChapterText(chapter, document), previous);
         if (layout.status() == RenderedLayoutEvidence.ChapterStatus.NEW_PAGE) {
           evidence.record(true);
           continue;
         }
         if (layout.status() == RenderedLayoutEvidence.ChapterStatus.SAME_PAGE) {
           evidence.record(true);
-          results.add(result("PAGE-03", "第二章及以后另起一页",
+          results.add(result("PAGE-03", "每章另起一页",
               "第 " + layout.page() + " 页仍接在上一段之后", "CHAPTER_NOT_NEW_PAGE_RENDERED",
               Judgement.FAIL, chapter.source()));
           continue;
@@ -330,9 +330,22 @@ final class SectionLayoutRuleChecker implements RuleModule {
       // heading shares a page with the preceding content. Word can introduce
       // the break through styles, section boundaries, keep-with-next and
       // pagination. Keep this as a review item until a layout engine is used.
-      results.add(result("PAGE-03", "第二章及以后章节设置分页", "XML 中没有明确的分页属性",
+      results.add(result("PAGE-03", "每章另起一页", "XML 中没有明确的分页属性",
           "CHAPTER_PAGE_BREAK_REVIEW", Judgement.REVIEW, chapter.source()));
     }
+  }
+
+  private String renderedChapterText(HeadingBreakModel chapter, ParsedDocument document) {
+    for (ParagraphModel paragraph : document.paragraphs()) {
+      if (paragraph.source().partName().equals(chapter.source().partName())
+          && paragraph.source().elementPath().equals(chapter.source().elementPath())) {
+        // The generated chapter identity can differ from Word's visible list label.
+        String text = ManualLineBreakSupport.text(paragraph);
+        return paragraph.automaticNumberingActive() && paragraph.numberingLabel() != null
+            ? paragraph.numberingLabel() + " " + text : text;
+      }
+    }
+    return chapter.text();
   }
 
   private String previousSubstantiveParagraph(HeadingBreakModel chapter, ParsedDocument document) {

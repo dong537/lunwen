@@ -198,7 +198,6 @@ public final class RuleDescriptions {
       case "PAGE_NUMBER_ALIGNMENT_UNKNOWN" -> "页码段落没有明确的对齐属性，无法确认是否居中";
       case "PAGE_NUMBER_FONT_UNKNOWN" -> "页码没有明确的字体属性，无法确认是否为 Times New Roman";
       case "PAGE_NUMBER_SIZE_UNKNOWN" -> "页码没有明确的字号属性，无法确认是否为五号";
-      case "CHAPTER_PAGE_BREAK_REVIEW" -> "Word XML 中没有明确的分页属性，无法确认章节是否另起一页";
       case "CITATION_RANGE_REVIEW" -> "引用编号或范围的 XML 结构不完整，无法确认编号顺序和对应关系";
       case "EQUATION_NUMBER_FORMAT_UNKNOWN" -> "公式编号字体或字号属性不完整，无法确认是否为五号 Times New Roman";
       case "EQUATION_OBJECT_UNSUPPORTED" -> "该公式以图片、OLE 或 MathType 形式保存，系统无法读取其内部字体、变量斜体、上下标和内部结构，因此不作错误判定；转为 Word 原生公式后才能自动核验";
@@ -270,6 +269,8 @@ public final class RuleDescriptions {
       case "ENGLISH_KEYWORD_WRAP_ALIGNMENT_MISMATCH" -> "英文关键词换行后没有与第一个关键词首字母对齐";
       case "BODY_REGION_UNDETERMINED" -> "无法从章节证据确定正文检查范围";
       case "APPENDIX_PAGE_BREAK_REVIEW" -> "无法从 XML 确认附录标题是否另起一页";
+      case "CHAPTER_PAGE_BREAK_REVIEW" -> "Word XML 中没有明确的分页属性，无法确认章节是否另起一页";
+      case "CHAPTER_NOT_NEW_PAGE_RENDERED" -> "可靠版面证据显示本章标题与前文同页，没有另起一页";
       case "HEADING_JOINED_TO_BODY" -> "标题与上一段正文连在同一段落";
       case "ENGLISH_KEYWORD_SEPARATOR_MISMATCH" -> "英文关键词没有用分号分隔";
       case "ENGLISH_KEYWORD_COUNT_MISMATCH" -> "英文关键词应为3至5个";
@@ -382,6 +383,7 @@ public final class RuleDescriptions {
         case "TABLE_AUXILIARY_BORDER_REVIEW" -> "请在 Word 中确认辅助线是否确有必要，并保留表格要求的三条必需横线。";
         case "EQUATION_LAYOUT_REVIEW", "EQUATION_ALIGNMENT_UNKNOWN" -> "请在 Word 中确认公式和编号的实际对齐方式；确认不符合规范后再调整。";
         case "EQUATION_VARIABLES_REVIEW", "EQUATION_VARIABLES_UNREADABLE" -> "请在 Word 中确认公式中的变量是否都已说明；只有确认缺少说明时再补充。";
+        case "CHAPTER_PAGE_BREAK_REVIEW" -> unknownSuggestion(result);
         default -> "请在 Word 中核对该项的实际排版；确认确实不符合规范后再修改。";
       };
     }
@@ -389,6 +391,7 @@ public final class RuleDescriptions {
       case "PAGE-01" -> "MARGIN_GUTTER_MISMATCH".equals(result.reasonCode())
           ? "将页面设置中的装订线设为 0；四边边距保持 2.6 cm。"
           : "页面设置中的上、下、左、右边距统一改为 2.6 cm。";
+      case "PAGE-03" -> "请为本章标题段落设置“段前分页”，使本章从新页开始。";
       case "PAGE-04" -> switch (result.reasonCode()) {
         case "PAGE_NUMBER_IN_FRONT_MATTER" -> "删除封面、摘要和目录部分的页码。";
         case "PAGE_NUMBER_SEQUENCE_RESTARTED" -> "取消此处重新编号，保持正文到附录页码连续。";

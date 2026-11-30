@@ -23,6 +23,7 @@ class RuleSummaryDescriptionsTest {
 
   @Test
   void namesTheSpecificRequirementWithoutIncludingAnObservedProblem() {
+    assertEquals("每章另起一页", RuleSummaryDescriptions.requirement("PAGE-03"));
     assertEquals("正文采用 1.5 倍行距", RuleSummaryDescriptions.requirement("BODY-LINE"));
     assertEquals("正文每段首行缩进 2 字符", RuleSummaryDescriptions.requirement("BODY-INDENT"));
     assertEquals("图题和表题采用五号字", RuleSummaryDescriptions.requirement("CAPTION-SIZE"));

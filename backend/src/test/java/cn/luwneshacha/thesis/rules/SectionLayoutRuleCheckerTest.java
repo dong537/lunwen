@@ -71,14 +71,14 @@ class SectionLayoutRuleCheckerTest {
   }
 
   @Test
-  void laterChapterBreakEvidenceDistinguishesExplicitBreakFromReview() {
+  void everyChapterBreakEvidenceDistinguishesExplicitBreakFromReview() {
     var chapters = List.of(new HeadingBreakModel(source(0, 0), "第一章 引言", false),
         new HeadingBreakModel(source(0, 1), "第二章 设计", true),
         new HeadingBreakModel(source(0, 2), "第三章 实现", false));
     var document = new ParsedDocument("source", List.of(), List.of(), List.of(),
         List.of(), List.of(), List.of(), List.of(), List.of(), chapters);
 
-    assertEquals(new RuleRun("PAGE-03", "SectionLayoutRuleChecker", 2, 1, 1, null),
+    assertEquals(new RuleRun("PAGE-03", "SectionLayoutRuleChecker", 3, 1, 2, null),
         ruleRun(document, "PAGE-03"));
   }
 
@@ -200,22 +200,24 @@ class SectionLayoutRuleCheckerTest {
 
   @Test
   void manualContentsChapterIsNotAChapterBreakCandidate() {
-    var contentsTitle = paragraphAt("目 录", source(0, 0));
-    var contentsEntry = paragraphAt("第二章 设计\t12", source(0, 1));
-    var bodyChapter = chapter("第二章 设计", source(0, 2));
-    var chapters = List.of(
-        new HeadingBreakModel(contentsEntry.source(), "第二章 设计\t12", false),
-        new HeadingBreakModel(bodyChapter.source(), "第二章 设计", false));
-    var document = new ParsedDocument("source",
-        List.of(contentsTitle, contentsEntry, bodyChapter), List.of(), List.of(),
-        List.of(), List.of(), List.of(), List.of(), List.of(), chapters);
+    for (String title : List.of("第一章 绪论", "第二章 设计")) {
+      var contentsTitle = paragraphAt("目 录", source(0, 0));
+      var contentsEntry = paragraphAt(title + "\t12", source(0, 1));
+      var bodyChapter = chapter(title, source(0, 2));
+      var chapters = List.of(
+          new HeadingBreakModel(contentsEntry.source(), title + "\t12", false),
+          new HeadingBreakModel(bodyChapter.source(), title, false));
+      var document = new ParsedDocument("source",
+          List.of(contentsTitle, contentsEntry, bodyChapter), List.of(), List.of(),
+          List.of(), List.of(), List.of(), List.of(), List.of(), chapters);
 
-    var findings = new SectionLayoutRuleChecker().check(document, RuleSet.schoolV1()).stream()
-        .filter(result -> result.ruleId().equals("PAGE-03")).toList();
+      var findings = new SectionLayoutRuleChecker().check(document, RuleSet.schoolV1()).stream()
+          .filter(result -> result.ruleId().equals("PAGE-03")).toList();
 
-    assertEquals(List.of(bodyChapter.source()), findings.stream().map(CheckResult::source).toList());
-    assertEquals(new RuleRun("PAGE-03", "SectionLayoutRuleChecker", 1, 0, 1, null),
-        ruleRun(document, "PAGE-03"));
+      assertEquals(List.of(bodyChapter.source()), findings.stream().map(CheckResult::source).toList());
+      assertEquals(new RuleRun("PAGE-03", "SectionLayoutRuleChecker", 1, 0, 1, null),
+          ruleRun(document, "PAGE-03"));
+    }
   }
 
   @Test
@@ -417,7 +419,7 @@ class SectionLayoutRuleCheckerTest {
   }
 
   @Test
-  void reportsMissingBreakOnlyForLaterChapters() {
+  void reviewsEveryChapterIncludingTheFirstWhenPageBreakCannotBeConfirmed() {
     var chapters = List.of(new HeadingBreakModel(ADDRESS, "第一章 引言", false),
         new HeadingBreakModel(new SourceAddress("word/document.xml", List.of(0, 1), 0, 7), "第二章 设计", false));
     var document = new ParsedDocument("source", List.of(), List.of(), List.of(),
@@ -426,9 +428,10 @@ class SectionLayoutRuleCheckerTest {
     var findings = new SectionLayoutRuleChecker().check(document, RuleSet.schoolV1()).stream()
         .filter(result -> result.reasonCode().equals("CHAPTER_PAGE_BREAK_REVIEW")).toList();
 
-    assertEquals(1, findings.size());
-    assertEquals(Judgement.REVIEW, findings.get(0).judgement());
-    assertTrue(findings.get(0).source().elementPath().equals(List.of(0, 1)));
+    assertEquals(List.of(ADDRESS, chapters.get(1).source()),
+        findings.stream().map(CheckResult::source).toList());
+    assertTrue(findings.stream().allMatch(finding -> finding.judgement() == Judgement.REVIEW));
+    assertTrue(findings.stream().allMatch(finding -> finding.expected().equals("每章另起一页")));
   }
 
   @Test

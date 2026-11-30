@@ -185,7 +185,8 @@ public record RenderedLayoutEvidence(Provenance provenance, List<TextLine> lines
     String nfkc = Normalizer.normalize(value == null ? "" : value, Normalizer.Form.NFKC)
         .toLowerCase(Locale.ROOT);
     return nfkc.codePoints().filter(code -> !Character.isWhitespace(code) && !Character.isSpaceChar(code)
-        && code != 0x200B && code != 0x200C && code != 0x200D && code != 0x2060)
+        && code != 0x200B && code != 0x200C && code != 0x200D && code != 0x2060
+        && code != 0xFEFF)
         .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
         .toString();
   }

@@ -2771,6 +2771,84 @@ class Docx4jDocumentParserTest {
   }
 
   @Test
+  void chapterBreakEvidenceAcceptsUnicodeSeparatorsAndProvenUnseparatedHeadings() throws Exception {
+    var pkg = WordprocessingMLPackage.createPackage();
+    pkg.getMainDocumentPart().setContents((Document) XmlUtils.unmarshalString(
+        "<w:document " + NS + "><w:body>"
+            + "<w:p><w:r><w:t>第一</w:t></w:r><w:r><w:t>章\u3000绪论</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>第二章\u00a0背景</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:r><w:t>第三章研究方法</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:pStyle w:val=\"CustomChapter\"/></w:pPr><w:r><w:t>第四章系统设计</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:pStyle w:val=\"ChineseChapter\"/></w:pPr><w:r><w:t>第五章实验结果</w:t></w:r></w:p>"
+            + "</w:body></w:document>"));
+    pkg.getMainDocumentPart().getStyleDefinitionsPart().setContents((Styles) XmlUtils.unmarshalString(
+        "<w:styles " + NS + "><w:style w:type=\"paragraph\" w:styleId=\"CustomChapter\">"
+            + "<w:name w:val=\"heading 1\"/></w:style>"
+            + "<w:style w:type=\"paragraph\" w:styleId=\"ChineseChapter\">"
+            + "<w:name w:val=\"标题 1\"/></w:style></w:styles>"));
+    Path file = temp.resolve("chapter-break-heading-separators.docx");
+    pkg.save(file.toFile());
+
+    List<HeadingBreakModel> breaks = new Docx4jDocumentParser().parse(new DocxReader().read(file)).chapterBreaks();
+
+    assertEquals(List.of("第一章\u3000绪论", "第二章\u00a0背景", "第三章研究方法", "第四章系统设计", "第五章实验结果"),
+        breaks.stream().map(HeadingBreakModel::text).toList());
+    assertEquals(List.of(false, true, false, false, false), breaks.stream().map(HeadingBreakModel::explicitBreak).toList());
+  }
+
+  @Test
+  void chapterBreakEvidenceKeepsHeadingsWithPermittedTerminalPunctuation() throws Exception {
+    var pkg = WordprocessingMLPackage.createPackage();
+    pkg.getMainDocumentPart().setContents((Document) XmlUtils.unmarshalString(
+        "<w:document " + NS + "><w:body>"
+            + "<w:p><w:r><w:t>第一章 模型为何有效？</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr><w:r><w:t>第二章结果如何解释？</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>第三章\u3000结果已经验证！</w:t></w:r></w:p>"
+            + "<w:p><w:r><w:t>第四章 后续工作……</w:t></w:r></w:p>"
+            + "<w:p><w:r><w:t>第五章介绍了后续工作……</w:t></w:r></w:p>"
+            + "</w:body></w:document>"));
+    Path file = temp.resolve("chapter-break-title-punctuation.docx");
+    pkg.save(file.toFile());
+
+    List<HeadingBreakModel> breaks = new Docx4jDocumentParser().parse(new DocxReader().read(file)).chapterBreaks();
+
+    assertEquals(List.of("第一章 模型为何有效？", "第二章结果如何解释？", "第三章\u3000结果已经验证！", "第四章 后续工作……"),
+        breaks.stream().map(HeadingBreakModel::text).toList());
+  }
+
+  @Test
+  void chapterBreakEvidenceExcludesContentsTablesAndOrdinaryChapterNarration() throws Exception {
+    var pkg = WordprocessingMLPackage.createPackage();
+    pkg.getMainDocumentPart().setContents((Document) XmlUtils.unmarshalString(
+        "<w:document " + NS + "><w:body>"
+            + "<w:p><w:pPr><w:pStyle w:val=\"TOC1\"/><w:outlineLvl w:val=\"0\"/></w:pPr>"
+            + "<w:r><w:t>第三章\u3000目录标题</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:pStyle w:val=\"CustomContents\"/><w:outlineLvl w:val=\"0\"/></w:pPr>"
+            + "<w:r><w:t>第三章\u3000手工目录标题</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr>"
+            + "<w:r><w:t>第三章研究方法 ........ 3</w:t></w:r></w:p>"
+            + "<w:tbl><w:tr><w:tc><w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr>"
+            + "<w:r><w:t>第三章 表内文字</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+            + "<w:p><w:r><w:t>第三章介绍了研究方法</w:t></w:r></w:p>"
+            + "<w:p><w:r><w:t>第三章\u3000介绍了研究方法。</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr>"
+            + "<w:r><w:t>第三章 介绍了研究方法。</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:outlineLvl w:val=\"1\"/></w:pPr>"
+            + "<w:r><w:t>第三章介绍了研究方法</w:t></w:r></w:p>"
+            + "<w:p><w:r><w:t>第三章\u3000研究方法</w:t></w:r></w:p>"
+            + "</w:body></w:document>"));
+    pkg.getMainDocumentPart().getStyleDefinitionsPart().setContents((Styles) XmlUtils.unmarshalString(
+        "<w:styles " + NS + "><w:style w:type=\"paragraph\" w:styleId=\"CustomContents\">"
+            + "<w:name w:val=\"目录 1\"/></w:style></w:styles>"));
+    Path file = temp.resolve("chapter-break-candidate-boundaries.docx");
+    pkg.save(file.toFile());
+
+    List<HeadingBreakModel> breaks = new Docx4jDocumentParser().parse(new DocxReader().read(file)).chapterBreaks();
+
+    assertEquals(List.of("第三章\u3000研究方法"), breaks.stream().map(HeadingBreakModel::text).toList());
+  }
+
+  @Test
   void chapterBreakEvidenceIncludesAutomaticHeadingOneChapters() throws Exception {
     var pkg = WordprocessingMLPackage.createPackage();
     pkg.getMainDocumentPart().setContents((Document) XmlUtils.unmarshalString(
@@ -2793,6 +2871,73 @@ class Docx4jDocumentParserTest {
     List<HeadingBreakModel> breaks = new Docx4jDocumentParser().parse(new DocxReader().read(file)).chapterBreaks();
 
     assertEquals(List.of("第1章 绪论", "第2章 系统设计"), breaks.stream().map(HeadingBreakModel::text).toList());
+  }
+
+  @Test
+  void chapterBreakEvidenceIncludesChineseAutomaticChapterLabels() throws Exception {
+    var pkg = WordprocessingMLPackage.createPackage();
+    pkg.getMainDocumentPart().setContents((Document) XmlUtils.unmarshalString(
+        "<w:document " + NS + "><w:body>"
+            + "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>"
+            + "<w:r><w:t>研究方法</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr></w:pPr>"
+            + "<w:r><w:t>实验结果</w:t></w:r></w:p>"
+            + "<w:p><w:pPr><w:outlineLvl w:val=\"1\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>"
+            + "<w:r><w:t>普通列表项</w:t></w:r></w:p>"
+            + "</w:body></w:document>"));
+    var numberingPart = new org.docx4j.openpackaging.parts.WordprocessingML.NumberingDefinitionsPart();
+    numberingPart.setJaxbElement((org.docx4j.wml.Numbering) XmlUtils.unmarshalString(
+        "<w:numbering " + NS + "><w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\">"
+            + "<w:start w:val=\"3\"/><w:numFmt w:val=\"chineseCounting\"/><w:lvlText w:val=\"第%1章\"/>"
+            + "<w:suff w:val=\"space\"/></w:lvl></w:abstractNum>"
+            + "<w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\">"
+            + "<w:start w:val=\"4\"/><w:numFmt w:val=\"chineseCounting\"/><w:lvlText w:val=\"%1\"/>"
+            + "<w:suff w:val=\"space\"/></w:lvl></w:abstractNum>"
+            + "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>"
+            + "<w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num></w:numbering>"));
+    pkg.getMainDocumentPart().addTargetPart(numberingPart);
+    Path file = temp.resolve("chinese-automatic-chapter-breaks.docx");
+    pkg.save(file.toFile());
+
+    ParsedDocument document = new Docx4jDocumentParser().parse(new DocxReader().read(file));
+
+    assertEquals("第三章", document.paragraphs().get(0).numberingLabel().trim());
+    assertEquals("四", document.paragraphs().get(1).numberingLabel().trim());
+    assertEquals(List.of("第三章 研究方法", "第四章 实验结果"),
+        document.chapterBreaks().stream().map(HeadingBreakModel::text).toList());
+  }
+
+  @Test
+  void chapterBreakSourcesKeepOriginalTextRangeWhenLabelsAreGeneratedOrTextIsTrimmed() throws Exception {
+    var pkg = WordprocessingMLPackage.createPackage();
+    pkg.getMainDocumentPart().setContents((Document) XmlUtils.unmarshalString(
+        "<w:document " + NS + "><w:body>"
+            + "<w:p><w:pPr><w:outlineLvl w:val=\"0\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>"
+            + "<w:r><w:t xml:space=\"preserve\">  绪论 </w:t></w:r></w:p>"
+            + "<w:p><w:r><w:t xml:space=\"preserve\">  第二章 研究方法  </w:t></w:r></w:p>"
+            + "</w:body></w:document>"));
+    var numberingPart = new org.docx4j.openpackaging.parts.WordprocessingML.NumberingDefinitionsPart();
+    numberingPart.setJaxbElement((org.docx4j.wml.Numbering) XmlUtils.unmarshalString(
+        "<w:numbering " + NS + "><w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\">"
+            + "<w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"第%1章\"/>"
+            + "<w:suff w:val=\"space\"/></w:lvl></w:abstractNum><w:num w:numId=\"1\">"
+            + "<w:abstractNumId w:val=\"0\"/></w:num></w:numbering>"));
+    pkg.getMainDocumentPart().addTargetPart(numberingPart);
+    Path file = temp.resolve("chapter-break-original-source-range.docx");
+    pkg.save(file.toFile());
+
+    ParsedDocument document = new Docx4jDocumentParser().parse(new DocxReader().read(file));
+
+    assertEquals(List.of("第1章 绪论", "第二章 研究方法"),
+        document.chapterBreaks().stream().map(HeadingBreakModel::text).toList());
+    for (int index = 0; index < document.chapterBreaks().size(); index++) {
+      ParagraphModel paragraph = document.paragraphs().get(index);
+      String originalText = paragraph.runs().stream().map(RunModel::text).reduce("", String::concat);
+      SourceAddress source = document.chapterBreaks().get(index).source();
+      assertEquals(paragraph.source().elementPath(), source.elementPath());
+      assertTrue(source.end() <= originalText.length(), source.toString());
+      assertEquals(originalText.trim(), originalText.substring(source.start(), source.end()));
+    }
   }
 
   @Test

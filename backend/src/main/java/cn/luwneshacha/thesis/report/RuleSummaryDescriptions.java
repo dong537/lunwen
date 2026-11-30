@@ -89,7 +89,7 @@ public final class RuleSummaryDescriptions {
       case "BODY-SCOPE" -> "正文区域按正文格式要求检查";
       case "SECTION-REQUIRED" -> "论文包含封面、中英文摘要及关键词、目录、正文、结论、参考文献和致谢；有附录时包含总标题与分项";
       case "PAGE-01" -> "所有页面上、下、左、右页边距均为 2.6 厘米";
-      case "PAGE-03" -> "第二章及以后各章另起一页";
+      case "PAGE-03" -> "每章另起一页";
       case "PAGE-04" -> "正文至附录使用连续阿拉伯数字页码，封面、摘要和目录不编页码";
       case "PAGE-05" -> "页码在页脚居中，采用五号 Times New Roman";
       case "HEADER-01-SCOPE" -> "摘要至附录各页检查页眉，封面不设页眉";

@@ -22,6 +22,19 @@ class RuleDescriptionsTest {
   @TempDir Path temp;
 
   @Test
+  void chapterPaginationAdviceDistinguishesConfirmedSamePageFromUnknownLayout() {
+    CheckResult misplaced = result("PAGE-03", "CHAPTER_NOT_NEW_PAGE_RENDERED",
+        "每章另起一页", "第 8 页仍接在上一段之后", Judgement.FAIL);
+    CheckResult unknown = result("PAGE-03", "CHAPTER_PAGE_BREAK_REVIEW",
+        "每章另起一页", "XML 中没有明确的分页属性", Judgement.REVIEW);
+
+    assertEquals("可靠版面证据显示本章标题与前文同页，没有另起一页", RuleDescriptions.reason(misplaced));
+    assertTrue(RuleDescriptions.suggestion(misplaced).contains("段前分页"));
+    assertTrue(RuleDescriptions.reason(unknown).contains("无法确认"));
+    assertTrue(RuleDescriptions.suggestion(unknown).contains("只有确实未另起一页"));
+  }
+
+  @Test
   void tableBorderAdviceKeepsGenericGuidanceWhenReasonCodeIsNull() {
     CheckResult finding = result("TAB-02", null);
 

@@ -6054,7 +6054,7 @@ class RuleEngineTest {
   }
 
   @Test
-  void rejectsLaterChapterWithoutAnExplicitPageBreak() {
+  void reviewsEveryChapterWithoutConfirmedPageBreakEvidence() {
     var firstChapter = new HeadingBreakModel(ADDRESS, "第一章 绪论", false);
     var chapter = new HeadingBreakModel(ADDRESS, "第二章 测试", false);
     var document = new ParsedDocument("source", List.<ParagraphModel>of(), List.<SectionModel>of(), List.of(),
@@ -6064,10 +6064,11 @@ class RuleEngineTest {
     var results = new RuleEngine().check(document, RuleSet.schoolV1()).stream()
         .filter(r -> r.ruleId().equals("PAGE-03")).toList();
 
-    assertEquals(1, results.size());
-    assertEquals("CHAPTER_PAGE_BREAK_REVIEW", results.get(0).reasonCode());
-    assertEquals(Judgement.REVIEW, results.get(0).judgement());
-    assertEquals(chapter.source(), results.get(0).source());
+    assertEquals(2, results.size());
+    assertTrue(results.stream().allMatch(result -> result.reasonCode().equals("CHAPTER_PAGE_BREAK_REVIEW")
+        && result.judgement() == Judgement.REVIEW));
+    assertEquals(List.of(firstChapter.source(), chapter.source()),
+        results.stream().map(CheckResult::source).toList());
   }
 
   @Test
