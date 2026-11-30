@@ -58,9 +58,35 @@ public final class TableParser {
       collectRawTablePaths(root, List.of(), rawTablePaths);
       List<ConditionalStyleBorders> conditionalBorders = pkg == null
           ? List.of() : resolveConditionalStyleBorders(pkg, rawTablePaths.size());
-      collect(root, List.of(), result, tableElements, styles, conditionalBorders, pkg != null, new int[] {0});
+      Map<Element, CaptionAssignment> captions = resolveCaptionAssignments(root, java.util.Set.of());
+      collect(root, List.of(), result, tableElements, styles, conditionalBorders, pkg != null,
+          new int[] {0}, captions);
       linkSplitFragments(result, tableElements);
       linkAdjacentFloatingDataFragments(result, tableElements);
+      var dataFragments = new java.util.HashSet<Element>();
+      var fragmentEvidence = new java.util.HashMap<SourceAddress, TableFragmentEvidence>();
+      for (int index = 0; index < result.size(); index++) {
+        TableModel table = result.get(index);
+        if (table.fragmentEvidence() == null) continue;
+        fragmentEvidence.put(table.source(), table.fragmentEvidence());
+        if (table.captionText() == null
+            && table.fragmentEvidence().kind() == TableFragmentEvidence.Kind.DATA_ROW)
+          dataFragments.add(tableElements.get(index));
+      }
+      // Proven data tails do not compete with the next table for its caption.
+      // Rebuild once while retaining every physical table and established link.
+      if (!dataFragments.isEmpty()) {
+        captions = resolveCaptionAssignments(root, dataFragments);
+        result.clear();
+        tableElements.clear();
+        collect(root, List.of(), result, tableElements, styles, conditionalBorders, pkg != null,
+            new int[] {0}, captions);
+        for (int index = 0; index < result.size(); index++) {
+          TableModel table = result.get(index);
+          TableFragmentEvidence evidence = fragmentEvidence.get(table.source());
+          if (evidence != null) result.set(index, table.withFragmentEvidence(evidence));
+        }
+      }
       List<List<Integer>> modeledPaths = result.stream()
           .map(table -> table.source().elementPath()).toList();
       boolean complete = XmlPartSupport.compatibilityGaps(document).isEmpty()
@@ -89,7 +115,8 @@ public final class TableParser {
 
   private void collect(Element element, List<Integer> path, List<TableModel> result,
       List<Element> tableElements, Element styles,
-      List<ConditionalStyleBorders> conditionalBorders, boolean packageEvidenceAvailable, int[] tableIndex) {
+      List<ConditionalStyleBorders> conditionalBorders, boolean packageEvidenceAvailable,
+      int[] tableIndex, Map<Element, CaptionAssignment> captions) {
     if (isInactiveRevision(element)) return;
     if (XmlPartSupport.W.equals(element.getNamespaceURI()) && "tbl".equals(element.getLocalName())) {
       tableElements.add(element);
@@ -99,10 +126,9 @@ public final class TableParser {
       var rows = tableRows(element);
       int columns = rows.stream().mapToInt(row -> rowCells(row).size()).max().orElse(0);
       Caption inTableCaption = findInTableCaption(rows, gridColumnCount(element, rows));
-      var caption = findCaption(element);
-      if (caption == null) caption = inTableCaption;
-      boolean captionBefore = caption != null;
-      if (caption == null) caption = findFollowingCaption(element);
+      CaptionAssignment assignment = captions.get(element);
+      Caption caption = assignment.caption();
+      boolean captionBefore = assignment.before();
       Element unitParagraph = findSharedUnitParagraph(element);
       String sharedUnitText = unitParagraph == null ? null : XmlPartSupport.text(unitParagraph).trim();
       boolean sharedUnitRightAligned = unitParagraph != null && isRightAligned(unitParagraph, styles);
@@ -172,7 +198,7 @@ public final class TableParser {
       result.add(new TableModel(new SourceAddress("word/document.xml", path, 0, 0),
           caption == null ? null : new SourceAddress("word/document.xml", caption.path, 0, caption.text.length()),
           caption == null ? null : caption.text, rows.size(), columns, top, middle, bottom, vertical,
-          captionBefore, false, merged, columnWidths, rowHeights, headerTexts,
+          captionBefore, assignment.ambiguous(), merged, columnWidths, rowHeights, headerTexts,
           note == null ? null : note.text(), note == null ? null : new SourceAddress("word/document.xml", note.path(), 0, note.text().length()),
           rows.stream().flatMap(row -> rowCells(row).stream()).map(XmlPartSupport::text)
            .anyMatch(text -> text.trim().matches("同前|同左")), hasTableStyle,
@@ -189,7 +215,7 @@ public final class TableParser {
     for (Element child : XmlPartSupport.children(element)) {
       var childPath = new ArrayList<>(path); childPath.add(index++);
       collect(child, List.copyOf(childPath), result, tableElements, styles, conditionalBorders,
-          packageEvidenceAvailable, tableIndex);
+          packageEvidenceAvailable, tableIndex, captions);
     }
   }
 
@@ -418,12 +444,96 @@ public final class TableParser {
     int index = siblings.indexOf(table);
     for (int i = index - 1; i >= 0; i--) {
       Element previous = siblings.get(i);
-      if (isIgnorableBetween(previous) || isSharedUnitParagraph(previous)) continue;
+      if (isCaptionGap(previous)
+          || isSharedUnitParagraph(previous) && !hasSplitBarrier(previous)) continue;
       if (!XmlPartSupport.W.equals(previous.getNamespaceURI()) || !"p".equals(previous.getLocalName())) return null;
       String text = XmlPartSupport.text(previous);
       return CAPTION.matcher(text).find() ? new Caption(text, pathOf(previous)) : null;
     }
     return null;
+  }
+
+  private Map<Element, CaptionAssignment> resolveCaptionAssignments(Element root,
+      java.util.Set<Element> dataFragments) {
+    var candidates = new java.util.LinkedHashMap<Element, List<CaptionChoice>>();
+    collectCaptionCandidates(root, candidates, dataFragments);
+    var owners = new java.util.HashMap<List<Integer>, List<Element>>();
+    candidates.forEach((table, choices) -> choices.forEach(choice ->
+        owners.computeIfAbsent(choice.caption().path(), ignored -> new ArrayList<>()).add(table)));
+    var assignments = new java.util.HashMap<Element, CaptionAssignment>();
+    var visited = new java.util.HashSet<Element>();
+    for (Element table : candidates.keySet()) {
+      if (!visited.add(table)) continue;
+      var component = new ArrayList<Element>();
+      component.add(table);
+      var paths = new java.util.HashSet<List<Integer>>();
+      for (int index = 0; index < component.size(); index++) {
+        for (CaptionChoice choice : candidates.get(component.get(index))) {
+          if (!paths.add(choice.caption().path())) continue;
+          for (Element owner : owners.get(choice.caption().path()))
+            if (visited.add(owner)) component.add(owner);
+        }
+      }
+      if (paths.isEmpty()) {
+        assignments.put(table, new CaptionAssignment(null, false, false));
+        continue;
+      }
+      Map<Element, CaptionChoice> unique = paths.size() == component.size()
+          ? uniquelyAssignCaptions(component, candidates) : Map.of();
+      for (Element member : component) {
+        CaptionChoice choice = unique.get(member);
+        assignments.put(member, choice == null ? new CaptionAssignment(null, false, true)
+            : new CaptionAssignment(choice.caption(), choice.before(), false));
+      }
+    }
+    return assignments;
+  }
+
+  private void collectCaptionCandidates(Element element,
+      Map<Element, List<CaptionChoice>> candidates, java.util.Set<Element> dataFragments) {
+    if (isInactiveRevision(element)) return;
+    if (XmlPartSupport.W.equals(element.getNamespaceURI()) && "tbl".equals(element.getLocalName())) {
+      List<Element> rows = tableRows(element);
+      Caption inside = findInTableCaption(rows, gridColumnCount(element, rows));
+      var choices = new ArrayList<CaptionChoice>();
+      if (inside != null) choices.add(new CaptionChoice(inside, true));
+      else if (!dataFragments.contains(element)) {
+        Caption before = findCaption(element);
+        Caption after = findFollowingCaption(element);
+        if (before != null) choices.add(new CaptionChoice(before, true));
+        if (after != null) choices.add(new CaptionChoice(after, false));
+      }
+      candidates.put(element, List.copyOf(choices));
+    }
+    for (Element child : XmlPartSupport.children(element))
+      collectCaptionCandidates(child, candidates, dataFragments);
+  }
+
+  /** Adjacent caption choices form chains; only forced one-to-one assignments are evidence. */
+  private static Map<Element, CaptionChoice> uniquelyAssignCaptions(List<Element> component,
+      Map<Element, List<CaptionChoice>> candidates) {
+    var remaining = new ArrayList<>(component);
+    var claimed = new java.util.HashSet<List<Integer>>();
+    var assigned = new java.util.HashMap<Element, CaptionChoice>();
+    while (!remaining.isEmpty()) {
+      Element forcedTable = null;
+      CaptionChoice forcedChoice = null;
+      for (Element table : remaining) {
+        List<CaptionChoice> available = candidates.get(table).stream()
+            .filter(choice -> !claimed.contains(choice.caption().path())).toList();
+        if (available.isEmpty()) return Map.of();
+        if (available.size() == 1) {
+          forcedTable = table;
+          forcedChoice = available.getFirst();
+          break;
+        }
+      }
+      if (forcedTable == null) return Map.of();
+      assigned.put(forcedTable, forcedChoice);
+      claimed.add(forcedChoice.caption().path());
+      remaining.remove(forcedTable);
+    }
+    return assigned;
   }
 
   private static Caption findInTableCaption(List<Element> rows, int columns) {
@@ -449,7 +559,7 @@ public final class TableParser {
     if (index < 0) return null;
     for (int i = index + 1; i < siblings.size(); i++) {
       Element next = siblings.get(i);
-      if (isIgnorableBetween(next)) continue;
+      if (isCaptionGap(next)) continue;
       if (!XmlPartSupport.W.equals(next.getNamespaceURI()) || !"p".equals(next.getLocalName())) return null;
       String text = XmlPartSupport.text(next);
       if (!CAPTION.matcher(text).find()) return null;
@@ -459,7 +569,7 @@ public final class TableParser {
       if (isContinuationCaption(text)) {
         for (int j = i + 1; j < siblings.size(); j++) {
           Element afterCaption = siblings.get(j);
-          if (isIgnorableBetween(afterCaption)) continue;
+          if (isCaptionGap(afterCaption)) continue;
           return XmlPartSupport.W.equals(afterCaption.getNamespaceURI())
               && "tbl".equals(afterCaption.getLocalName()) ? null : new Caption(text, pathOf(next));
         }
@@ -517,7 +627,14 @@ public final class TableParser {
     return "p".equals(local) && XmlPartSupport.isBlankText(XmlPartSupport.text(element));
   }
 
+  private static boolean isCaptionGap(Element element) {
+    return XmlPartSupport.W.equals(element.getNamespaceURI())
+        && isIgnorableBetween(element) && !hasSplitBarrier(element);
+  }
+
   private record Caption(String text, List<Integer> path) {}
+  private record CaptionChoice(Caption caption, boolean before) {}
+  private record CaptionAssignment(Caption caption, boolean before, boolean ambiguous) {}
   private record Note(String text, List<Integer> path) {}
 
   private Note findFollowingNote(Element table) {

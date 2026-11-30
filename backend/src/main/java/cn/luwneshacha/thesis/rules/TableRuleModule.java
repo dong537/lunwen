@@ -12,9 +12,11 @@ import java.math.BigInteger;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,7 +33,7 @@ final class TableRuleModule implements RuleModule {
   // Sequence validation still sees the number when caption-spacing validation
   // reports extra or missing spaces. Malformed extra numeric suffixes remain excluded.
   private static final Pattern TABLE_SEQUENCE = Pattern.compile(
-      "^表(\\d+)-(\\d+)(?=[^\\d-－]|$).*");
+      "^表[\\s\\p{Zs}]*(\\d+)[\\s\\p{Zs}]*-[\\s\\p{Zs}]*(\\d+)(?=[^\\d-－]|$).*");
 
   private final TableRuleChecker tableChecker = new TableRuleChecker();
   private final ParagraphFormatChecker paragraphFormatChecker = new ParagraphFormatChecker();
@@ -258,14 +260,22 @@ final class TableRuleModule implements RuleModule {
       EvidenceCounter borderRun, EvidenceCounter captionRun, EvidenceCounter captionFontRun,
       EvidenceCounter captionSizeRun, List<CheckResult> tableFindings) {
     String captionText = table.captionText();
-    if (captionText == null) {
+    boolean captionOrderKnown = table.flowPosition() == TableModel.FlowPosition.INLINE_BODY
+        || (table.captionSource() != null
+            && table.source().partName().equals(table.captionSource().partName())
+            && table.captionSource().elementPath().size() > table.source().elementPath().size()
+            && isAncestorPath(table.source().elementPath(), table.captionSource().elementPath()));
+    if (table.layoutNeedsReview()) {
+      results.add(result("TAB-03", "caption above table", null, "TABLE_LAYOUT_REVIEW", Judgement.REVIEW,
+          table.source()));
+    } else if (captionText == null) {
       results.add(result("TAB-03", "表号和表题", null, "TABLE_CAPTION_MISSING", Judgement.FAIL,
+          table.source()));
+    } else if (!captionOrderKnown) {
+      results.add(result("TAB-03", "caption above table", null, "TABLE_LAYOUT_REVIEW", Judgement.REVIEW,
           table.source()));
     } else if (!table.captionBefore()) {
       results.add(result("TAB-03", "caption above table", null, "TABLE_CAPTION_BELOW", Judgement.FAIL,
-          table.source()));
-    } else if (table.layoutNeedsReview()) {
-      results.add(result("TAB-03", "caption above table", null, "TABLE_LAYOUT_REVIEW", Judgement.REVIEW,
           table.source()));
     }
 
@@ -293,7 +303,8 @@ final class TableRuleModule implements RuleModule {
         bodyBoundaryKnown, citationRun);
     var caption = captionParagraph(document, table.captionSource());
     captionRun.recordKnown(bodyBoundaryKnown && !table.layoutNeedsReview()
-        && (captionText == null || (caption.isPresent() && caption.orElseThrow().alignment() != null)));
+        && (captionText == null || (captionOrderKnown
+            && caption.isPresent() && caption.orElseThrow().alignment() != null)));
     if (caption.isPresent()) {
       int candidatesBefore = captionFontRun.candidates;
       checkCaptionParagraph(results, caption.orElseThrow(), captionText, rules,
@@ -384,6 +395,8 @@ final class TableRuleModule implements RuleModule {
   private void checkTableNumberSequences(List<CheckResult> results, ParsedDocument document,
       boolean bodyBoundaryKnown, EvidenceCounter sequenceRun) {
     Map<String, BigInteger> nextByChapter = new HashMap<>();
+    Set<SourceAddress> uncertainChapterScopes = new HashSet<>();
+    Set<String> seenNumbers = new HashSet<>();
     for (TableModel table : document.tables()) {
       if (table.fragmentEvidence() != null || isBeforeMainBodyTable(document, table)
           || isCodeListingTable(table)
@@ -391,15 +404,54 @@ final class TableRuleModule implements RuleModule {
           || regions.appendixLetterAt(document,
               table.captionSource() == null ? table.source() : table.captionSource()) != null) continue;
       if (table.captionText() != null && table.captionText().stripLeading().startsWith("续表")) continue;
-      Matcher matcher = TABLE_SEQUENCE.matcher(table.captionText() == null ? "" : table.captionText().stripLeading());
+      SourceAddress chapterScope = bodyChapterAt(document, table.source());
+      if (table.captionText() == null && table.layoutNeedsReview()) {
+        uncertainChapterScopes.add(chapterScope);
+      }
+      String caption = normalizeNumberCaption(table.captionText());
+      Matcher matcher = TABLE_SEQUENCE.matcher(caption == null ? "" : caption);
       if (!matcher.matches()) {
         sequenceRun.unknown();
+        continue;
+      }
+      String number = new BigInteger(matcher.group(1)) + "-" + new BigInteger(matcher.group(2));
+      boolean duplicate = !seenNumbers.add(number);
+      if (uncertainChapterScopes.contains(chapterScope)) {
+        // An unassigned caption may fill a gap, but cannot undo an observed duplicate.
+        sequenceRun.unknown();
+        if (duplicate) {
+          results.add(result("TAB-05", "同章表号不得重复", number,
+              "TABLE_NUMBER_SEQUENCE_MISMATCH", Judgement.FAIL,
+              table.captionSource() == null ? table.source() : table.captionSource()));
+        }
         continue;
       }
       sequenceRun.recordKnown(bodyBoundaryKnown);
       checkNumberSequence(results, nextByChapter, matcher.group(1), matcher.group(2),
           table.captionText(), table.captionSource() == null ? table.source() : table.captionSource());
     }
+  }
+
+  private SourceAddress bodyChapterAt(ParsedDocument document, SourceAddress source) {
+    SourceAddress chapter = null;
+    for (ParagraphModel paragraph : document.paragraphs()) {
+      SourceAddress candidate = paragraph.source();
+      if (!source.partName().equals(candidate.partName())
+          || compareDocumentOrder(candidate.elementPath(), source.elementPath()) > 0
+          || !regions.isBodyChapterStart(paragraph, document)) continue;
+      if (chapter == null
+          || compareDocumentOrder(chapter.elementPath(), candidate.elementPath()) < 0) chapter = candidate;
+    }
+    return chapter;
+  }
+
+  private static int compareDocumentOrder(List<Integer> left, List<Integer> right) {
+    int common = Math.min(left.size(), right.size());
+    for (int index = 0; index < common; index++) {
+      int compared = Integer.compare(left.get(index), right.get(index));
+      if (compared != 0) return compared;
+    }
+    return Integer.compare(left.size(), right.size());
   }
 
   private void checkNumberSequence(List<CheckResult> results, Map<String, BigInteger> nextByChapter,
@@ -458,9 +510,14 @@ final class TableRuleModule implements RuleModule {
 
   private String tableNumberFromCaption(String caption) {
     if (caption == null) return null;
-    Matcher matcher = Pattern.compile("^\\s*表\\s*((?:\\d+[-－]\\d+)|(?:[A-Z]\\d+))(?![\\d-])")
-        .matcher(caption);
-    return matcher.find() ? matcher.group(1).replace('－', '-') : null;
+    Matcher matcher = TABLE_NUMBER.matcher(normalizeNumberCaption(caption));
+    return matcher.find() && matcher.start() == 0
+        ? matcher.group(1).replaceAll("[\\s\\p{Zs}]+", "").replace('－', '-') : null;
+  }
+
+  private String normalizeNumberCaption(String text) {
+    String caption = normalizeCaption(text);
+    return caption == null ? null : Normalizer.normalize(caption, Normalizer.Form.NFKC);
   }
 
   private String normalizeCaption(String text) {

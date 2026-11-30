@@ -2342,7 +2342,10 @@ class RuleEngineTest {
   @Test
   void reportsCaptionBelowTableAsPositionError() {
     var table = new TableModel(new SourceAddress("word/document.xml", List.of(1), 0, 0),
-        ADDRESS, "表1-2 表题", 2, 2, true, true, true, false, false, true);
+        ADDRESS, "表1-2 表题", 2, 2, true, true, true, false, false, false,
+        false, List.of(), List.of(), List.of(), null, null, false, false,
+        null, false, true, true, false, List.of(), List.of(), null,
+        TableModel.FlowPosition.INLINE_BODY);
     var document = new ParsedDocument("source", List.of(), List.of(), List.of(),
         List.of(table), List.of(), List.of(), List.of());
 
@@ -3385,7 +3388,7 @@ class RuleEngineTest {
   }
 
   @Test
-  void malformedTableCaptionDoesNotShiftTheNextValidTableSequence() {
+  void spacingMalformedTableNumberStillParticipatesInDuplicateDetection() {
     var malformed = paragraph("表 1-1 错误格式", List.of(0, 2));
     var valid = paragraph("表1-1 正常表题", List.of(0, 4));
     var firstTable = new TableModel(new SourceAddress("word/document.xml", List.of(0, 3), 0, 0),
@@ -3398,8 +3401,18 @@ class RuleEngineTest {
 
     var results = new RuleEngine().check(document, RuleSet.schoolV1());
 
-    assertTrue(results.stream().anyMatch(item -> item.reasonCode().equals("TABLE_CAPTION_NUMBER_FORMAT")));
-    assertTrue(results.stream().noneMatch(item -> item.reasonCode().equals("TABLE_NUMBER_SEQUENCE_MISMATCH")));
+    var formatting = results.stream().filter(item ->
+        item.reasonCode().equals("TABLE_CAPTION_NUMBER_FORMAT")).toList();
+    assertEquals(1, formatting.size(), formatting.toString());
+    assertEquals(Judgement.FAIL, formatting.getFirst().judgement());
+    assertEquals(malformed.source(), formatting.getFirst().source());
+    var sequence = results.stream().filter(item ->
+        item.reasonCode().equals("TABLE_NUMBER_SEQUENCE_MISMATCH")).toList();
+    assertEquals(1, sequence.size(), sequence.toString());
+    assertEquals(Judgement.FAIL, sequence.getFirst().judgement());
+    assertEquals(valid.source(), sequence.getFirst().source());
+    assertEquals("1-2", sequence.getFirst().expected());
+    assertEquals("1-1", sequence.getFirst().actual());
   }
 
   @Test
@@ -4089,7 +4102,7 @@ class RuleEngineTest {
   }
 
   @Test
-  void malformedTableSeparatorDoesNotAdvanceTheValidTableSequence() {
+  void fullwidthTableSeparatorStillParticipatesInDuplicateDetection() {
     var firstCaption = new SourceAddress("word/document.xml", List.of(0, 2), 0, 12);
     var secondCaption = new SourceAddress("word/document.xml", List.of(0, 4), 0, 12);
     var tables = List.of(
@@ -4103,8 +4116,18 @@ class RuleEngineTest {
 
     var results = new RuleEngine().check(document, RuleSet.schoolV1());
 
-    assertTrue(results.stream().anyMatch(result -> result.reasonCode().equals("TABLE_CAPTION_NUMBER_FORMAT")));
-    assertTrue(results.stream().noneMatch(result -> result.ruleId().equals("TAB-05")));
+    var formatting = results.stream().filter(result ->
+        result.reasonCode().equals("TABLE_CAPTION_NUMBER_FORMAT")).toList();
+    assertEquals(1, formatting.size(), formatting.toString());
+    assertEquals(Judgement.FAIL, formatting.getFirst().judgement());
+    assertEquals(firstCaption, formatting.getFirst().source());
+    var sequence = results.stream().filter(result -> result.ruleId().equals("TAB-05")).toList();
+    assertEquals(1, sequence.size(), sequence.toString());
+    assertEquals("TABLE_NUMBER_SEQUENCE_MISMATCH", sequence.getFirst().reasonCode());
+    assertEquals(Judgement.FAIL, sequence.getFirst().judgement());
+    assertEquals(secondCaption, sequence.getFirst().source());
+    assertEquals("1-2", sequence.getFirst().expected());
+    assertEquals("1-1", sequence.getFirst().actual());
   }
 
   @Test

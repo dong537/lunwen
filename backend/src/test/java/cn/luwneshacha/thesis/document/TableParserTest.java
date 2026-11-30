@@ -666,6 +666,205 @@ class TableParserTest {
   }
 
   @Test
+  void assignsFollowingFloatingCaptionsOnceIncludingAContinuationWithOldComments() {
+    String original = "<w:p><w:commentRangeStart w:id=\"2\"/><w:r><w:t>表3-</w:t></w:r>"
+        + "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>"
+        + "<w:r><w:instrText xml:space=\"preserve\"> SEQ 表3- \\* ARABIC </w:instrText></w:r>"
+        + "<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>2</w:t></w:r>"
+        + "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"
+        + "<w:r><w:t xml:space=\"preserve\"> 家长问卷调查基本情况</w:t></w:r>"
+        + "<w:commentRangeEnd w:id=\"2\"/><w:r><w:commentReference w:id=\"2\"/></w:r></w:p>";
+    String continuation = "<w:p><w:r><w:t>续表</w:t></w:r>"
+        + "<w:fldSimple w:instr=\" REF _Ref14049 \\h \\* MERGEFORMAT \">"
+        + "<w:r><w:t>3-2</w:t></w:r></w:fldSimple></w:p>";
+    var tables = parseCaptionBody(captionTable(true, "工人") + original
+        + captionTable(true, "教师") + continuation);
+
+    assertEquals(List.of("表3-2 家长问卷调查基本情况", "续表3-2"),
+        tables.stream().map(TableModel::captionText).toList());
+    assertFalse(tables.get(0).captionBefore());
+    assertFalse(tables.get(1).captionBefore());
+    assertEquals(List.of(0, 1), tables.get(0).captionSource().elementPath());
+    assertEquals(List.of(0, 3), tables.get(1).captionSource().elementPath());
+    assertEquals(2, tables.stream().map(TableModel::captionSource).distinct().count());
+    assertEquals(List.of("变量", "类别"), tables.get(1).headerTexts());
+    assertEquals(List.of(List.of("职业", "教师")), tables.get(1).dataRowTexts());
+  }
+
+  @Test
+  void assignsAChainOfFollowingFloatingCaptionsBySourceRatherThanNumber() {
+    var tables = parseCaptionBody(captionTable(true, "第一项")
+        + captionParagraph("表3-1 第一张") + captionTable(true, "第二项")
+        + captionParagraph("表3-2 第二张") + captionTable(true, "第三项")
+        + captionParagraph("表3-3 第三张"));
+
+    assertEquals(List.of("表3-1 第一张", "表3-2 第二张", "表3-3 第三张"),
+        tables.stream().map(TableModel::captionText).toList());
+    assertEquals(3, tables.stream().map(TableModel::captionSource).distinct().count());
+    assertTrue(tables.stream().noneMatch(TableModel::captionBefore));
+    assertTrue(tables.stream().noneMatch(TableModel::layoutNeedsReview));
+  }
+
+  @Test
+  void preservesDistinctPrecedingCaptionsForInlineAndFloatingTables() {
+    for (boolean floating : List.of(false, true)) {
+      var tables = parseCaptionBody(captionParagraph("表3-1 第一张")
+          + captionTable(floating, "第一项") + captionParagraph("表3-2 第二张")
+          + captionTable(floating, "第二项"));
+
+      assertEquals(List.of("表3-1 第一张", "表3-2 第二张"),
+          tables.stream().map(TableModel::captionText).toList());
+      assertTrue(tables.stream().allMatch(TableModel::captionBefore));
+      assertEquals(2, tables.stream().map(TableModel::captionSource).distinct().count());
+      assertTrue(tables.stream().noneMatch(TableModel::layoutNeedsReview));
+    }
+  }
+
+  @Test
+  void doesNotCollapseIndependentCaptionsWithTheSameNumber() {
+    var tables = parseCaptionBody(captionTable(true, "第一项")
+        + captionParagraph("表3-1 第一张") + captionTable(true, "第二项")
+        + captionParagraph("表3-1 真正重复编号的第二张"));
+
+    assertEquals(List.of("表3-1 第一张", "表3-1 真正重复编号的第二张"),
+        tables.stream().map(TableModel::captionText).toList());
+    assertNotEquals(tables.get(0).captionSource(), tables.get(1).captionSource());
+    assertTrue(tables.stream().noneMatch(TableModel::layoutNeedsReview));
+  }
+
+  @Test
+  void doesNotLendOneSharedCaptionToTwoFloatingTables() {
+    var tables = parseCaptionBody(captionTable(true, "第一项")
+        + captionParagraph("表3-1 归属不能确定") + captionTable(true, "第二项"));
+
+    assertTrue(tables.stream().allMatch(TableModel::layoutNeedsReview));
+    assertTrue(tables.stream().allMatch(table -> table.captionSource() == null));
+    assertTrue(tables.stream().allMatch(table -> table.captionText() == null));
+  }
+
+  @Test
+  void doesNotChooseBetweenTwoDifferentCaptionsAroundOneFloatingTable() {
+    var table = parseCaptionBody(captionParagraph("表3-1 前面的表题")
+        + captionTable(true, "数据") + captionParagraph("表3-2 后面的表题")).getFirst();
+
+    assertTrue(table.layoutNeedsReview());
+    assertNull(table.captionText());
+    assertNull(table.captionSource());
+  }
+
+  @Test
+  void keepsAnInTableCaptionInsteadOfBorrowingTheFollowingTablesCaption() {
+    String inTable = "<w:tbl><w:tblGrid><w:gridCol w:w=\"1200\"/>"
+        + "<w:gridCol w:w=\"1200\"/></w:tblGrid><w:tr><w:tc>"
+        + "<w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr>"
+        + captionParagraph("表3-1 表内题名") + "</w:tc></w:tr>"
+        + "<w:tr>" + xmlCell("变量") + xmlCell("类别") + "</w:tr>"
+        + "<w:tr>" + xmlCell("职业") + xmlCell("工人") + "</w:tr></w:tbl>";
+    var tables = parseCaptionBody(inTable + captionParagraph("表3-2 独立第二张")
+        + captionTable(false, "教师"));
+
+    assertEquals(List.of("表3-1 表内题名", "表3-2 独立第二张"),
+        tables.stream().map(TableModel::captionText).toList());
+    assertTrue(tables.stream().allMatch(TableModel::captionBefore));
+    assertEquals(List.of("变量", "类别"), tables.getFirst().headerTexts());
+  }
+
+  @Test
+  void provenFloatingDataTailReleasesTheNextIndependentTablesCaption() {
+    var tables = parseCaptionBody(captionParagraph("表3-1 第一张")
+        + floatingCaptionFragment(1797, false) + floatingCaptionFragment(1797, true)
+        + captionParagraph("表3-2 独立第二张") + captionTable(false, "教师"));
+
+    assertEquals("表3-1 第一张", tables.get(0).captionText());
+    assertNotNull(tables.get(1).fragmentEvidence());
+    assertEquals(tables.get(0).source(), tables.get(1).fragmentEvidence().originalSource());
+    assertNull(tables.get(1).captionText());
+    assertFalse(tables.get(1).layoutNeedsReview());
+    assertEquals("表3-2 独立第二张", tables.get(2).captionText());
+    assertTrue(tables.get(2).captionBefore());
+    assertFalse(tables.get(2).layoutNeedsReview());
+  }
+
+  @Test
+  void unprovenFloatingDataTailCannotReleaseASharedCaption() {
+    var tables = parseCaptionBody(captionParagraph("表3-1 第一张")
+        + floatingCaptionFragment(1797, false) + floatingCaptionFragment(1798, true)
+        + captionParagraph("表3-2 归属不能确定") + captionTable(false, "教师"));
+
+    assertNull(tables.get(1).fragmentEvidence());
+    assertTrue(tables.get(1).layoutNeedsReview());
+    assertTrue(tables.get(2).layoutNeedsReview());
+    assertNull(tables.get(1).captionText());
+    assertNull(tables.get(2).captionText());
+  }
+
+  @Test
+  void captionMatchingDoesNotCrossSubstantiveOrUnknownXmlBarriers() {
+    for (String barrier : List.of(captionParagraph("中间正文"),
+        "<w:p><w:r><w:drawing/></w:r></w:p>",
+        "<w:p><w:r><w:pict/></w:r></w:p>",
+        "<w:p><w:pPr><w:sectPr/></w:pPr></w:p>",
+        "<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>",
+        "<other:unknown xmlns:other=\"urn:unknown\"/>")) {
+      var before = parseCaptionBody(captionParagraph("表3-1 隔开的表题")
+          + barrier + captionTable(false, "工人")).getFirst();
+      var after = parseCaptionBody(captionTable(false, "工人")
+          + barrier + captionParagraph("表3-1 隔开的表题")).getFirst();
+
+      assertNull(before.captionText(), barrier);
+      assertNull(after.captionText(), barrier);
+    }
+  }
+
+  @Test
+  void sharedUnitParagraphDoesNotHideAnObjectOrSectionBetweenCaptionAndTable() {
+    for (String barrier : List.of("<w:r><w:drawing/></w:r>",
+        "<w:r><w:pict/></w:r>", "<w:pPr><w:sectPr/></w:pPr>")) {
+      var table = parseCaptionBody(captionParagraph("表3-1 隔开的表题")
+          + "<w:p>" + barrier + "<w:r><w:t>单位：cm</w:t></w:r></w:p>"
+          + captionTable(false, "工人")).getFirst();
+
+      assertNull(table.captionText(), barrier);
+    }
+    var ordinaryUnit = parseCaptionBody(captionParagraph("表3-1 普通共享单位")
+        + captionParagraph("单位：cm") + captionTable(false, "工人")).getFirst();
+    assertEquals("表3-1 普通共享单位", ordinaryUnit.captionText());
+    assertTrue(ordinaryUnit.captionBefore());
+  }
+
+  private static List<TableModel> parseCaptionBody(String body) {
+    String xml = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
+        + "<w:body>" + body + "</w:body></w:document>";
+    return new TableParser().parse(xml.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static String captionParagraph(String caption) {
+    return "<w:p><w:r><w:t>" + caption + "</w:t></w:r></w:p>";
+  }
+
+  private static String captionTable(boolean floating, String category) {
+    return "<w:tbl>" + (floating ? "<w:tblPr><w:tblpPr w:horzAnchor=\"page\""
+        + " w:vertAnchor=\"text\" w:tblpX=\"1797\" w:tblpY=\"513\"/></w:tblPr>" : "")
+        + "<w:tblGrid><w:gridCol w:w=\"1200\"/><w:gridCol w:w=\"1200\"/></w:tblGrid>"
+        + "<w:tr>" + xmlCell("变量") + xmlCell("类别") + "</w:tr>"
+        + "<w:tr>" + xmlCell("职业") + xmlCell(category) + "</w:tr></w:tbl>";
+  }
+
+  private static String floatingCaptionFragment(int x, boolean tail) {
+    String border = "<w:top w:val=\"single\"/><w:bottom w:val=\"single\"/>";
+    String header = "<w:tr><w:tc><w:tcPr><w:tcBorders>" + border
+        + "</w:tcBorders></w:tcPr>" + captionParagraph("变量") + "</w:tc>"
+        + "<w:tc><w:tcPr><w:tcBorders>" + border
+        + "</w:tcBorders></w:tcPr>" + captionParagraph("类别") + "</w:tc></w:tr>";
+    String data = "<w:tr>" + xmlCell("职业") + xmlCell("工人") + "</w:tr>";
+    return "<w:tbl><w:tblPr><w:tblpPr w:horzAnchor=\"page\" w:vertAnchor=\"text\""
+        + " w:tblpX=\"" + x + "\" w:tblpY=\"513\"/>"
+        + "<w:tblW w:w=\"2400\" w:type=\"dxa\"/></w:tblPr>"
+        + "<w:tblGrid><w:gridCol w:w=\"1200\"/><w:gridCol w:w=\"1200\"/></w:tblGrid>"
+        + (tail ? data : header + data) + "</w:tbl>";
+  }
+
+  @Test
   void recognizesContinuationCaptionBeforeTable() {
     String xml = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>"
         + "<w:p><w:r><w:t>续表4-7</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"

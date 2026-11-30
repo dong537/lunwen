@@ -482,7 +482,8 @@ class TableRuleModuleTest {
       int rows, int columns, List<String> headers) {
     return new TableModel(source, captionSource, caption, rows, columns,
         true, true, true, false, true, false, false, List.of(), List.of(), headers,
-        null, null, false, false);
+        null, null, false, false, null, false, true, true, false, List.of(), List.of(),
+        null, TableModel.FlowPosition.INLINE_BODY);
   }
 
   private static TableModel tableWithFlow(SourceAddress source, SourceAddress captionSource,
