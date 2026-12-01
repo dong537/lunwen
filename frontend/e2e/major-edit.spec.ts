@@ -264,7 +264,14 @@ test('专业同步改名成功后，已有师生账号与指导名单缓存重�
   await page.goto('/admin/users')
   await expect(page.getByRole('row', { name: /23000001/ })).toContainText('学前教育')
   await page.getByRole('tab', { name: '教师', exact: true }).click()
-  await expect(page.getByRole('row', { name: /teacher01/ })).toContainText('学前教育')
+  await page
+    .getByRole('row', { name: /teacher01/ })
+    .getByRole('button', { name: '编辑教师甲', exact: true })
+    .click()
+  const teacherDialog = page.getByRole('dialog', { name: '编辑教师账号', exact: true })
+  await expect(teacherDialog.getByTitle('学前教育', { exact: true })).toBeVisible()
+  await teacherDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(teacherDialog).toHaveCount(0)
   await page.getByRole('tab', { name: '学生', exact: true }).click()
   await page.getByRole('button', { name: /新建学生/ }).click()
   await expect
@@ -325,7 +332,13 @@ test('专业同步改名成功后，已有师生账号与指导名单缓存重�
   await page.getByRole('menuitem', { name: /账号管理$/ }).click()
   await expect(page.getByRole('row', { name: /23000001/ })).toContainText('学前教育学')
   await page.getByRole('tab', { name: '教师', exact: true }).click()
-  await expect(page.getByRole('row', { name: /teacher01/ })).toContainText('学前教育学')
+  await page
+    .getByRole('row', { name: /teacher01/ })
+    .getByRole('button', { name: '编辑教师甲', exact: true })
+    .click()
+  await expect(teacherDialog.getByTitle('学前教育学', { exact: true })).toBeVisible()
+  await teacherDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(teacherDialog).toHaveCount(0)
   await page.getByRole('tab', { name: '学生', exact: true }).click()
   await page.getByRole('button', { name: /新建学生/ }).click()
   await expect

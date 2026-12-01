@@ -69,7 +69,12 @@ public class UserService {
   private UserView createAccount(CreateUser request, String college) {
     validate(request);
     String username = request.username();
-    if (users.existsByUsername(username)) throw new ApiException(HttpStatus.CONFLICT, "USERNAME_EXISTS", "账号已存在");
+    var existing = users.findByUsername(username);
+    if (existing.isPresent()) {
+      if (request.role() == Role.ADMIN && existing.get().getRole() == Role.TEACHER)
+        throw new ApiException(HttpStatus.CONFLICT, "TEACHER_ACCOUNT_EXISTS", "该工号已有教师账号，请在教师列表中选择“设为学院管理员”，保留原密码和指导关系");
+      throw new ApiException(HttpStatus.CONFLICT, "USERNAME_EXISTS", "账号已存在");
+    }
     Long teacher = validateProfile(request.role(), request.major(), request.teacherId(), request.grade(), college, null, true);
     var user = new User(username, passwords.encode("123456"), request.role(), request.name().trim(),
         nullable(request.major()), teacher, college, request.role() != Role.STUDENT, request.grade());
@@ -148,6 +153,27 @@ public class UserService {
   public UserView resetPassword(CurrentUser current, long id) {
     User user = managed(scope.actorForWrite(current), id);
     user.changePassword(passwords.encode("123456"), user.getRole() != Role.STUDENT);
+    return view(users.saveAndFlush(user));
+  }
+
+  @Transactional
+  public UserView makeCollegeAdmin(CurrentUser current, long id, MakeCollegeAdmin request) {
+    assignments.shared();
+    User actor = scope.actorForWrite(current);
+    scope.school(actor);
+    validate(request);
+    String expectedCollege = College.fromCode(request.expectedCollegeCode()).name();
+    User user = managed(actor, id);
+    if (user.getRole() != Role.TEACHER)
+      throw new ApiException(HttpStatus.CONFLICT, "TEACHER_REQUIRED", "只能将教师账号设为学院管理员，请刷新列表后重试");
+    if (!user.isActive())
+      throw new ApiException(HttpStatus.CONFLICT, "ACCOUNT_INACTIVE", "该教师账号已停用，请先确认并启用账号后重试");
+    if (user.getCollegeCode() == null || user.getCollegeCode().isBlank())
+      throw new ApiException(HttpStatus.CONFLICT, "COLLEGE_UNASSIGNED", "该教师账号尚未分配学院，请先编辑教师资料再重试");
+    College.fromCode(user.getCollegeCode());
+    if (!expectedCollege.equals(user.getCollegeCode()))
+      throw new ApiException(HttpStatus.CONFLICT, "ACCOUNT_CHANGED", "教师所属学院已变更，请刷新列表后重新确认");
+    user.makeCollegeAdmin();
     return view(users.saveAndFlush(user));
   }
 
@@ -271,6 +297,7 @@ public class UserService {
       @Min(value = 2000, message = "年级须为2000至2100年的入学年份")
       @Max(value = 2100, message = "年级须为2000至2100年的入学年份") Integer grade) {}
   public record ActiveResult(UserView user, long assignedStudents, String message) {}
+  public record MakeCollegeAdmin(@NotBlank(message = "请确认教师所属学院") String expectedCollegeCode) {}
   public record DeleteResult(String outcome, UserView user, String message) {}
   public record CreateStudent(
       @NotNull(message = "请填写学号") @Pattern(regexp = "[A-Za-z0-9_]{3,32}", message = "学号须为3至32位字母、数字或下划线") String username,

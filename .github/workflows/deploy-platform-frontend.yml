@@ -1,0 +1,88 @@
+name: deploy-platform-frontend
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "发布平台和前端的 sha-<40位提交> 镜像，保留审核引擎"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 校验发布来源和脚本
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "只允许从 main 发布" >&2; exit 1; }
+          [[ "$IMAGE_TAG" =~ ^sha-[0-9a-f]{40}$ ]] || { echo "必须指定完整 SHA 镜像 tag" >&2; exit 1; }
+          git cat-file -e "${IMAGE_TAG#sha-}^{commit}"
+          git merge-base --is-ancestor "${IMAGE_TAG#sha-}" HEAD
+          bash -n deploy/deploy-platform-frontend.sh
+          bash -n deploy/test-deploy-platform-frontend.sh
+          bash deploy/test-deploy-platform-frontend.sh
+
+      - name: 要求同一提交的测试和镜像构建通过
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -Eeuo pipefail
+          target_sha="${IMAGE_TAG#sha-}"
+          for workflow in verify.yml ci.yml; do
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$target_sha&per_page=100")"
+            latest="$(jq -c --arg sha "$target_sha" '[.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push")] | sort_by(.run_number, .run_attempt) | last // empty' <<< "$runs")"
+            [[ -n "$latest" ]] || { echo "$workflow 没有目标提交的 main/push 验证记录" >&2; exit 1; }
+            jq -e '.status == "completed" and .conclusion == "success"' <<< "$latest" >/dev/null || {
+              jq -r '"验证未通过：\(.name) status=\(.status) conclusion=\(.conclusion) \(.html_url)"' <<< "$latest" >&2
+              exit 1
+            }
+            jq -r '"验证通过：\(.name) \(.head_sha) \(.html_url)"' <<< "$latest"
+          done
+
+      - name: 校验平台和前端镜像
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin >/dev/null
+          trap 'docker logout docker.io >/dev/null 2>&1 || true' EXIT
+          for image in thesis-platform thesis-frontend; do
+            docker manifest inspect "15688463267/$image:$IMAGE_TAG" >/dev/null
+          done
+
+      - name: SSH 发布平台和前端
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$DEPLOY_PATH" =~ ^/[a-zA-Z0-9_./-]+$ && "$DEPLOY_PATH" != *..* ]] || { echo "部署路径不安全" >&2; exit 1; }
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          scp -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" deploy/deploy-platform-frontend.sh "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
+          ssh -i "$HOME/.ssh/deploy_key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST" "cd '$DEPLOY_PATH' && chmod +x deploy-platform-frontend.sh && ./deploy-platform-frontend.sh '$IMAGE_TAG'"

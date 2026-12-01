@@ -9,7 +9,7 @@ public class User {
   @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
   @Column(nullable = false, unique = true, length = 32, updatable = false) private String username;
   @JsonIgnore @Column(name = "password_hash", nullable = false, length = 72) private String passwordHash;
-  @Enumerated(EnumType.STRING) @Column(nullable = false, length = 16, updatable = false) private Role role;
+  @Enumerated(EnumType.STRING) @Column(nullable = false, length = 16) private Role role;
   @Column(nullable = false, length = 64) private String name;
   @Column(length = 64) private String major;
   @Column private Integer grade;
@@ -57,5 +57,10 @@ public class User {
     updateProfile(name, major, teacherId, collegeCode); this.grade = grade;
   }
   public void setActive(boolean active) { this.active = active; }
+  void makeCollegeAdmin() {
+    if (role != Role.TEACHER) throw new IllegalStateException("Only a teacher can become a college administrator");
+    role = Role.ADMIN;
+    major = null;
+  }
   public void changePassword(String hash, boolean mustChange) { passwordHash = hash; mustChangePassword = mustChange; }
 }
