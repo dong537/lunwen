@@ -107,6 +107,8 @@ async function installMajorFixture(page: Page, scoped = false, rejectFirst = fal
       }
     } else if (path === '/api/teacher/students/20/submissions') {
       data = { items: [], total: 0, page: 1, size: 10 }
+    } else if (path === '/api/teacher/students/20/handbook-inspections') {
+      data = { items: [], total: 0, page: 1, size: 20 }
     } else if (path === '/api/admin/majors/301' && request.method() === 'PATCH') {
       patches.push(request.postDataJSON())
       if (rejectFirst && patches.length === 1) {

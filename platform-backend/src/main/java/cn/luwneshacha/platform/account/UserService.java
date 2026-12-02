@@ -5,6 +5,7 @@ import cn.luwneshacha.platform.auth.CurrentUser;
 import cn.luwneshacha.platform.common.ApiException;
 import cn.luwneshacha.platform.common.PageParameters;
 import cn.luwneshacha.platform.common.PageResponse;
+import cn.luwneshacha.platform.handbook.HandbookInspectionRepository;
 import cn.luwneshacha.platform.submission.SubmissionRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.Validator;
@@ -27,11 +28,14 @@ public class UserService {
   private final AdminScope scope;
   private final MajorService majors;
   private final SubmissionRepository submissions;
+  private final HandbookInspectionRepository handbooks;
   private final MajorAssignmentLock assignments;
   public UserService(UserRepository users, PasswordHasher passwords, Validator validator, AdminScope scope,
-      MajorService majors, SubmissionRepository submissions, MajorAssignmentLock assignments) {
+      MajorService majors, SubmissionRepository submissions, HandbookInspectionRepository handbooks,
+      MajorAssignmentLock assignments) {
     this.users = users; this.passwords = passwords; this.validator = validator;
     this.scope = scope; this.majors = majors; this.submissions = submissions;
+    this.handbooks = handbooks;
     this.assignments = assignments;
   }
   @Transactional(readOnly = true)
@@ -181,11 +185,12 @@ public class UserService {
   public DeleteResult delete(CurrentUser current, long id) {
     User user = managed(scope.actorForWrite(current), id);
     boolean referenced = SupervisionScope.isSupervisor(user) ? users.countByTeacherId(id) > 0
-        : user.getRole() == Role.STUDENT && submissions.existsByStudentId(id);
+        : user.getRole() == Role.STUDENT
+            && (submissions.existsByStudentId(id) || handbooks.existsByStudentId(id));
     if (referenced) {
       user.setActive(false);
       UserView view = view(users.saveAndFlush(user));
-      return new DeleteResult("DEACTIVATED", view, "账号存在关联的学生或论文，已停用并保留历史记录");
+      return new DeleteResult("DEACTIVATED", view, "账号存在关联的学生、论文或手册，已停用并保留历史记录");
     }
     users.delete(user);
     users.flush();

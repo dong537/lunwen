@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import cn.luwneshacha.platform.auth.*;
 import cn.luwneshacha.platform.common.ApiExceptionHandler;
 import cn.luwneshacha.platform.common.RequestIdFilter;
+import cn.luwneshacha.platform.handbook.HandbookInspectionRepository;
 import cn.luwneshacha.platform.submission.SubmissionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Validator;
@@ -40,8 +41,9 @@ class TeacherAdminConversionHttpTest {
   static class Services {
     @Bean AdminScope scope(UserRepository users) { return new AdminScope(users); }
     @Bean UserService accounts(UserRepository users, PasswordHasher passwords, Validator validator, AdminScope scope,
-        MajorService majors, SubmissionRepository submissions, MajorAssignmentLock assignments) {
-      return new UserService(users, passwords, validator, scope, majors, submissions, assignments);
+        MajorService majors, SubmissionRepository submissions, HandbookInspectionRepository handbooks,
+        MajorAssignmentLock assignments) {
+      return new UserService(users, passwords, validator, scope, majors, submissions, handbooks, assignments);
     }
   }
   @Autowired MockMvc mvc;
@@ -50,6 +52,7 @@ class TeacherAdminConversionHttpTest {
   @MockitoBean PasswordHasher passwords;
   @MockitoBean MajorService majors;
   @MockitoBean SubmissionRepository submissions;
+  @MockitoBean HandbookInspectionRepository handbooks;
   @MockitoBean MajorAssignmentLock assignments;
   @MockitoBean AuthService auth;
   private final Map<Long, User> accounts = new HashMap<>();

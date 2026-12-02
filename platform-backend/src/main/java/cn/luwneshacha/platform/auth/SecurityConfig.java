@@ -41,6 +41,8 @@ public class SecurityConfig {
             .requestMatchers("/api/teacher/students", "/api/teacher/students/**", "/api/teacher/majors")
                 .hasAnyRole("TEACHER", "ADMIN")
             .requestMatchers("/api/teacher/**").hasRole("TEACHER")
+            .requestMatchers("/api/handbook-inspections").hasRole("STUDENT")
+            .requestMatchers("/api/handbook-inspections/**").hasAnyRole("STUDENT", "TEACHER", "ADMIN")
             .requestMatchers("/api/submissions").hasRole("STUDENT")
             .requestMatchers(HttpMethod.POST, "/api/submissions/uploads",
                 "/api/submissions/*/upload-complete", "/api/submissions/*/upload-url").hasRole("STUDENT")

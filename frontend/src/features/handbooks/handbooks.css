@@ -1,0 +1,22 @@
+.handbook-filename,
+.handbook-detail .ant-typography,
+.handbook-issues li {
+  overflow-wrap: anywhere;
+}
+.handbook-detail,
+.handbook-list {
+  min-width: 0;
+}
+.handbook-upload input[type='file'] {
+  max-width: 100%;
+}
+.handbook-issues {
+  padding-left: 22px;
+  margin-bottom: 0;
+}
+.handbook-issues li + li {
+  margin-top: 16px;
+}
+.handbook-issues p {
+  margin: 6px 0 0;
+}

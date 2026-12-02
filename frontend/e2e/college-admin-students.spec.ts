@@ -90,6 +90,8 @@ async function installGuidanceFixture(page: Page, user: User) {
     else if (path === '/api/teacher/students/20') data = student
     else if (path === '/api/teacher/students/20/submissions')
       data = { items: [submission], total: 1, page: 1, size: 10 }
+    else if (path === '/api/teacher/students/20/handbook-inspections')
+      data = { items: [], total: 0, page: 1, size: 20 }
     else if (path === '/api/submissions/30') data = submission
     else if (path === '/api/submissions/transfer-mode') data = { mode: 'proxy' }
     else if (path === '/api/teacher/majors')

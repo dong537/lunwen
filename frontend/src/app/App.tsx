@@ -34,6 +34,7 @@ import { TeacherStatisticsPage } from '../features/students/TeacherStatisticsPag
 import { AdminDashboardPage, UsersPage } from '../features/users/UserPages'
 import { MajorsPage } from '../features/users/MajorsPage'
 import { ImportsPage } from '../features/imports/ImportsPage'
+import { HandbookDetailPage, StudentHandbooksPage } from '../features/handbooks/HandbookPages'
 
 const { Header, Sider, Content } = Layout
 
@@ -89,6 +90,8 @@ function selectedKeyFor(user: User, pathname: string): string {
   const { role } = user
   if (role === 'STUDENT') {
     if (pathname === '/profile') return '/profile'
+    if (pathname.startsWith('/student/handbooks') || pathname.startsWith('/handbooks/'))
+      return '/student/handbooks'
     return '/student/submissions'
   }
   if (role === 'TEACHER') {
@@ -98,7 +101,9 @@ function selectedKeyFor(user: User, pathname: string): string {
   }
   if (
     canGuideStudents(user) &&
-    (pathname.startsWith('/teacher/students') || pathname.startsWith('/submissions/'))
+    (pathname.startsWith('/teacher/students') ||
+      pathname.startsWith('/submissions/') ||
+      pathname.startsWith('/handbooks/'))
   )
     return '/teacher/students'
   if (pathname.startsWith('/admin/users')) return '/admin/users'
@@ -132,6 +137,7 @@ function Shell() {
     user.role === 'STUDENT'
       ? [
           { key: '/student/submissions', icon: <FileTextOutlined />, label: '我的论文' },
+          { key: '/student/handbooks', icon: <FileTextOutlined />, label: '论文手册' },
           { key: '/profile', icon: <UserOutlined />, label: '个人信息' },
         ]
       : user.role === 'TEACHER'
@@ -265,9 +271,11 @@ export function App() {
             <Route path="/profile" element={<ProfilePage />} />
             <Route element={<RoleGuard roles={['STUDENT']} />}>
               <Route path="/student/submissions" element={<StudentSubmissionsPage />} />
+              <Route path="/student/handbooks" element={<StudentHandbooksPage />} />
             </Route>
             <Route element={<RoleGuard roles={['STUDENT']} allowStudentGuidance />}>
               <Route path="/submissions/:id" element={<SubmissionDetailPage />} />
+              <Route path="/handbooks/:id" element={<HandbookDetailPage />} />
             </Route>
             <Route element={<RoleGuard allowStudentGuidance />}>
               <Route path="/teacher/students" element={<TeacherStudentsPage />} />

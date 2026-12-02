@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import cn.luwneshacha.platform.auth.CurrentUser;
 import cn.luwneshacha.platform.auth.PasswordHasher;
 import cn.luwneshacha.platform.common.ApiException;
+import cn.luwneshacha.platform.handbook.HandbookInspectionRepository;
 import cn.luwneshacha.platform.submission.SubmissionRepository;
 import jakarta.validation.Validation;
 import java.util.Optional;
@@ -26,7 +27,8 @@ class TeacherAdminConversionServiceTest {
     when(users.findByUsername(teacher.getUsername())).thenReturn(Optional.of(teacher));
     try (var factory = Validation.buildDefaultValidatorFactory()) {
       var service = new UserService(users, new PasswordHasher(), factory.getValidator(), new AdminScope(users),
-          mock(MajorService.class), mock(SubmissionRepository.class), mock(MajorAssignmentLock.class));
+          mock(MajorService.class), mock(SubmissionRepository.class), mock(HandbookInspectionRepository.class),
+          mock(MajorAssignmentLock.class));
       var error = assertThrows(ApiException.class, () -> service.create(CurrentUser.from(school),
           new UserService.CreateUser(teacher.getUsername(), "不可覆盖", Role.ADMIN, null, null,
               College.EDUCATION_ARTS.name(), null)));

@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import cn.luwneshacha.platform.auth.PasswordHasher;
 import cn.luwneshacha.platform.auth.CurrentUser;
+import cn.luwneshacha.platform.handbook.HandbookInspection;
+import cn.luwneshacha.platform.handbook.HandbookInspectionRepository;
 import cn.luwneshacha.platform.submission.SubmissionRepository;
 import cn.luwneshacha.platform.submission.SubmissionController;
 import cn.luwneshacha.platform.submission.SubmissionService;
@@ -56,8 +58,8 @@ class AccountSecurityIntegrationTest {
       "cn.luwneshacha.platform.common", "cn.luwneshacha.platform.importing"},
       excludeFilters = @ComponentScan.Filter(type = FilterType.ANNOTATION,
           classes = {SpringBootConfiguration.class, TestConfiguration.class}))
-  @EntityScan({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission"})
-  @EnableJpaRepositories({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission"})
+  @EntityScan({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission", "cn.luwneshacha.platform.handbook"})
+  @EnableJpaRepositories({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission", "cn.luwneshacha.platform.handbook"})
   static class TestApplication {
     @Bean SubmissionService submissionService(SubmissionRepository submissions, UserRepository users,
         org.springframework.transaction.PlatformTransactionManager transactions) {
@@ -77,11 +79,13 @@ class AccountSecurityIntegrationTest {
   @Autowired UserService accounts;
   @Autowired MajorCatalogRepository majors;
   @Autowired SubmissionRepository submissions;
+  @Autowired HandbookInspectionRepository handbooks;
   @Autowired JdbcTemplate database;
   @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
   User student;
 
   @BeforeEach void seed() {
+    handbooks.deleteAll();
     submissions.deleteAll();
     users.findAll().stream().filter(u -> u.getRole() == Role.STUDENT).forEach(users::delete);
     users.deleteAll();
@@ -429,6 +433,19 @@ class AccountSecurityIntegrationTest {
     long rootAdminId = users.findByUsername("admin").orElseThrow().getId();
     mvc.perform(delete("/api/admin/users/" + rootAdminId).session(session).header(csrf.header(), csrf.token()))
         .andExpect(status().isForbidden());
+  }
+
+  @Test void deleteStudentWithOnlyHandbookHistoryDeactivatesAndPreservesHistory() throws Exception {
+    var inspection = handbooks.saveAndFlush(new HandbookInspection(java.util.UUID.randomUUID(), student.getId(),
+        "handbook.docx", 1, "a".repeat(64), java.time.Instant.now()));
+    assertFalse(submissions.existsByStudentId(student.getId()));
+    var session = login("admin", "AdminPassword1"); var csrf = csrf(session);
+
+    mvc.perform(delete("/api/admin/users/" + student.getId()).session(session).header(csrf.header(), csrf.token()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.outcome").value("DEACTIVATED"));
+
+    assertFalse(users.findById(student.getId()).orElseThrow().isActive());
+    assertEquals(student.getId(), handbooks.findById(inspection.getId()).orElseThrow().getStudentId());
   }
 
   @Test void deleteStudentWithTeacherButNoSubmissionsPreservesTeacher() throws Exception {
