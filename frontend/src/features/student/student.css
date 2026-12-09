@@ -251,7 +251,11 @@
 .ss-content {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  /* 整屏壳层里内容区必须自己可滚动：
+     我的论文页内部自带滚动容器（.mp-page），高度正好撑满不产生滚动条；
+     论文手册等文档流长页面依赖这里滚动，否则超出屏高的部分会被裁掉。 */
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 12px 24px 10px;
   outline: none;
 }
