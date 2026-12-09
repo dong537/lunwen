@@ -22,13 +22,7 @@ const pageTitles: Record<string, string> = {
 }
 
 /** 面包屑末级：详情页会把「第 N 次提交」这样的具体标题交上来；parent 为空表示一级页面 */
-function Crumb({
-  fallback,
-  parent,
-}: {
-  fallback: string
-  parent?: { to: string; label: string }
-}) {
+function Crumb({ fallback, parent }: { fallback: string; parent?: { to: string; label: string } }) {
   const text = useCrumbText()
   if (!parent) return <b>{fallback}</b>
   return (
