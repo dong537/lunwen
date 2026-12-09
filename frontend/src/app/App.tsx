@@ -15,7 +15,8 @@ import {
 import { api } from '../shared/api/http'
 import type { Role, User } from '../shared/api/contracts'
 import { ApiAlert, CenterSpin, PageHeader } from '../shared/ui'
-import { LoginPage, PasswordModal, ProfilePage } from '../features/auth/AuthPages'
+import { LoginPage, ProfilePage } from '../features/auth/AuthPages'
+import { PasswordModal } from '../features/auth/PasswordModal'
 import {
   canGuideStudents,
   homeFor,
