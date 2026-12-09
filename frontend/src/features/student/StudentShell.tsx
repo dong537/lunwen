@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Avatar, Dropdown } from 'antd'
 import {
+  BookOutlined,
   DownOutlined,
   FileTextOutlined,
   HomeOutlined,
@@ -16,16 +17,23 @@ const SCHOOL_NAME = '山东石油化工学院'
 
 const pageTitles: Record<string, string> = {
   '/student/submissions': '我的论文',
+  '/student/handbooks': '论文手册',
   '/profile': '个人信息',
 }
 
-/** 面包屑末级：详情页会把「第 N 次提交」这样的具体标题交上来 */
-function Crumb({ fallback, detail }: { fallback: string; detail: boolean }) {
+/** 面包屑末级：详情页会把「第 N 次提交」这样的具体标题交上来；parent 为空表示一级页面 */
+function Crumb({
+  fallback,
+  parent,
+}: {
+  fallback: string
+  parent?: { to: string; label: string }
+}) {
   const text = useCrumbText()
-  if (!detail) return <b>{fallback}</b>
+  if (!parent) return <b>{fallback}</b>
   return (
     <>
-      <Link to="/student/submissions">我的论文</Link>
+      <Link to={parent.to}>{parent.label}</Link>
       <span className="ss-crumb-sep">›</span>
       <b>{text ?? fallback}</b>
     </>
@@ -43,9 +51,18 @@ export function StudentShell({
 }) {
   const location = useLocation()
   const isSubmissionDetail = location.pathname.startsWith('/submissions/')
-  const title = pageTitles[location.pathname] ?? (isSubmissionDetail ? '提交详情' : '我的论文')
+  const isHandbookDetail = location.pathname.startsWith('/handbooks/')
   const isMyPapers = location.pathname.startsWith('/student/submissions') || isSubmissionDetail
+  const isHandbooks = location.pathname.startsWith('/student/handbooks') || isHandbookDetail
   const isProfile = location.pathname.startsWith('/profile')
+  const title =
+    pageTitles[location.pathname] ??
+    (isSubmissionDetail ? '提交详情' : isHandbookDetail ? '手册详情' : '我的论文')
+  const crumbParent = isSubmissionDetail
+    ? { to: '/student/submissions', label: '我的论文' }
+    : isHandbookDetail
+      ? { to: '/student/handbooks', label: '论文手册' }
+      : undefined
 
   return (
     <CrumbProvider>
@@ -71,6 +88,14 @@ export function StudentShell({
             >
               <FileTextOutlined />
               我的论文
+            </Link>
+            <Link
+              to="/student/handbooks"
+              className={isHandbooks ? 'ss-nav-item is-active' : 'ss-nav-item'}
+              aria-current={isHandbooks ? 'page' : undefined}
+            >
+              <BookOutlined />
+              论文手册
             </Link>
             <Link
               to="/profile"
@@ -101,7 +126,7 @@ export function StudentShell({
             <div className="ss-crumb">
               <HomeOutlined />
               <span className="ss-crumb-sep">›</span>
-              <Crumb fallback={title} detail={isSubmissionDetail} />
+              <Crumb fallback={title} parent={crumbParent} />
             </div>
 
             <div className="ss-top-spacer" />
