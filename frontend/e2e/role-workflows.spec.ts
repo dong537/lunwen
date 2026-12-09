@@ -279,7 +279,7 @@ for (const width of [1440, 375]) {
     await page.goto('/student/rules')
     await expect(page.getByRole('heading', { name: '页面不存在' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: '论文规则' })).toHaveCount(0)
-    await expect(page.getByRole('menuitem', { name: '我的论文' })).toBeVisible()
+    await expect(page.getByRole('link', { name: /我的论文/ })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '论文规则章节' })).toHaveCount(0)
     await expect(page.getByRole('heading', { name: '论文规则' })).toHaveCount(0)
     expect(errors).toEqual([])
