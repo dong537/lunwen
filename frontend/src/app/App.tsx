@@ -7,7 +7,6 @@ import {
   BarChartOutlined,
   DashboardOutlined,
   DownOutlined,
-  FileTextOutlined,
   ImportOutlined,
   LogoutOutlined,
   TeamOutlined,
@@ -24,10 +23,9 @@ import {
   SessionProvider,
   useSession,
 } from '../features/auth/session'
-import {
-  StudentSubmissionsPage,
-  SubmissionDetailPage,
-} from '../features/submissions/SubmissionPages'
+import { SubmissionDetailPage } from '../features/submissions/SubmissionPages'
+import { MyPaperPage } from '../features/student/MyPaperPage'
+import { StudentShell } from '../features/student/StudentShell'
 import { TeacherStudentDetailPage, TeacherStudentsPage } from '../features/students/TeacherPages'
 import { TeacherImportPage } from '../features/students/TeacherImportPage'
 import { TeacherStatisticsPage } from '../features/students/TeacherStatisticsPage'
@@ -128,28 +126,33 @@ function Shell() {
     },
   })
   if (!user) return null
+  if (user.role === 'STUDENT')
+    return (
+      <>
+        <StudentShell user={user} onLogout={() => logout.mutate()}>
+          <ApiAlert error={logout.error} />
+          <Outlet />
+        </StudentShell>
+        <ForcePasswordModal />
+      </>
+    )
   const menuItems =
-    user.role === 'STUDENT'
+    user.role === 'TEACHER'
       ? [
-          { key: '/student/submissions', icon: <FileTextOutlined />, label: '我的论文' },
+          { key: '/teacher/students', icon: <TeamOutlined />, label: '我的学生' },
+          { key: '/teacher/statistics', icon: <BarChartOutlined />, label: '统计' },
           { key: '/profile', icon: <UserOutlined />, label: '个人信息' },
         ]
-      : user.role === 'TEACHER'
-        ? [
-            { key: '/teacher/students', icon: <TeamOutlined />, label: '我的学生' },
-            { key: '/teacher/statistics', icon: <BarChartOutlined />, label: '统计' },
-            { key: '/profile', icon: <UserOutlined />, label: '个人信息' },
-          ]
-        : [
-            { key: '/admin', icon: <DashboardOutlined />, label: '平台概览' },
-            { key: '/admin/users', icon: <TeamOutlined />, label: '账号管理' },
-            { key: '/admin/majors', icon: <AppstoreOutlined />, label: '专业目录' },
-            { key: '/admin/imports', icon: <ImportOutlined />, label: '批量导入' },
-            ...(canGuideStudents(user)
-              ? [{ key: '/teacher/students', icon: <TeamOutlined />, label: '我的学生' }]
-              : []),
-            { key: '/profile', icon: <UserOutlined />, label: '个人信息' },
-          ]
+      : [
+          { key: '/admin', icon: <DashboardOutlined />, label: '平台概览' },
+          { key: '/admin/users', icon: <TeamOutlined />, label: '账号管理' },
+          { key: '/admin/majors', icon: <AppstoreOutlined />, label: '专业目录' },
+          { key: '/admin/imports', icon: <ImportOutlined />, label: '批量导入' },
+          ...(canGuideStudents(user)
+            ? [{ key: '/teacher/students', icon: <TeamOutlined />, label: '我的学生' }]
+            : []),
+          { key: '/profile', icon: <UserOutlined />, label: '个人信息' },
+        ]
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <a className="skip-link" href="#main-content">
@@ -264,7 +267,7 @@ export function App() {
             <Route index element={<Home />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route element={<RoleGuard roles={['STUDENT']} />}>
-              <Route path="/student/submissions" element={<StudentSubmissionsPage />} />
+              <Route path="/student/submissions" element={<MyPaperPage />} />
             </Route>
             <Route element={<RoleGuard roles={['STUDENT']} allowStudentGuidance />}>
               <Route path="/submissions/:id" element={<SubmissionDetailPage />} />

@@ -112,7 +112,7 @@ export function LoginPage() {
               <Form.Item
                 label="学院"
                 htmlFor="login-college"
-                extra={<span id="login-college-help">校级管理员及未分配学院的账号可不选。</span>}
+                extra={<span id="login-college-help">未分配学院的账号可不选</span>}
               >
                 <Select
                   id="login-college"
