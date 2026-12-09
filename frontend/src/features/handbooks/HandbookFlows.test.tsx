@@ -141,7 +141,8 @@ it('上传中禁止替换和重复提交，离页后的响应不会跳转或写�
   await act(async () => {
     finishUpload!(ok(inspection))
   })
-  expect(screen.getByRole('heading', { name: '个人信息' })).toBeInTheDocument()
+  // 学生端个人信息页已移除页内大标题（「个人信息」由面包屑承载），用身份信息卡标题证明已离页跳转
+  expect(screen.getByRole('heading', { name: '身份信息' })).toBeInTheDocument()
   expect(client.getQueryData(['handbook', 'h1'])).toBeUndefined()
 })
 
