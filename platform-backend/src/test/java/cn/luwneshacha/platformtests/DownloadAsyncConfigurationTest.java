@@ -8,6 +8,7 @@ import cn.luwneshacha.platform.common.RequestIdFilter;
 
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -57,10 +58,14 @@ class DownloadAsyncConfigurationTest {
   @Test void saturatedDownloadExecutorRejectsInsteadOfGrowingThreadsOrQueue() throws Exception {
     assertEquals(8, executor.getMaxPoolSize()); assertEquals(16, executor.getQueueCapacity());
     var release = new CountDownLatch(1);
+    // 24 个任务全部退出后再结束本方法，避免共享线程池里残留任务占用线程/队列，
+    // 导致下一个测试的异步流式分发被拒绝、Async result 一直不设置
+    var drained = new CountDownLatch(24);
     try {
       for (int i = 0; i < 24; i++) executor.execute(() -> {
         try { release.await(); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        finally { drained.countDown(); }
       });
       try (var client = java.net.http.HttpClient.newHttpClient()) {
         var request = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + "/download-probe"))
@@ -72,6 +77,9 @@ class DownloadAsyncConfigurationTest {
         var payload = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.body());
         assertEquals(response.headers().firstValue("X-Request-Id").orElseThrow(), payload.path("requestId").asText());
       }
-    } finally { release.countDown(); }
+    } finally {
+      release.countDown();
+      assertTrue(drained.await(10, TimeUnit.SECONDS), "饱和下载任务未在 10s 内全部退出");
+    }
   }
 }
