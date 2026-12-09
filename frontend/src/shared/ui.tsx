@@ -1,8 +1,31 @@
-import { useEffect, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Alert, Button, Space, Spin, Typography } from 'antd'
 import { ApiError } from './api/http'
 
 const SITE_TITLE = '论文格式审核平台'
+
+/**
+ * 面包屑末级标题：页面组件（例如提交详情）把更具体的标题交给外层壳渲染，
+ * 没有 Provider 时是空实现，页面组件可以放心直接调用。
+ */
+const CrumbContext = createContext<{ text: string | null; set: (value: string | null) => void }>({
+  text: null,
+  set: () => {},
+})
+
+export function CrumbProvider({ children }: { children: ReactNode }) {
+  const [text, setText] = useState<string | null>(null)
+  const value = useMemo(() => ({ text, set: setText }), [text])
+  return <CrumbContext.Provider value={value}>{children}</CrumbContext.Provider>
+}
+
+export function useCrumbText() {
+  return useContext(CrumbContext).text
+}
+
+export function useSetCrumbText() {
+  return useContext(CrumbContext).set
+}
 
 export function useDocumentTitle(title: string) {
   useEffect(() => {

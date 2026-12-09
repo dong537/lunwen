@@ -1,250 +1,60 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import {
-  Alert,
-  Button,
-  Card,
-  Col,
-  Descriptions,
-  Empty,
-  Progress,
-  Row,
-  Space,
-  Table,
-  Tag,
-  Tooltip,
-  Typography,
-  Upload,
-  type UploadProps,
-} from 'antd'
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { Link, useParams } from 'react-router-dom'
+import { Alert, Button, Card, Empty, Table, Tag, Tooltip } from 'antd'
 import {
   ArrowLeftOutlined,
+  CheckOutlined,
+  CloseOutlined,
   DownloadOutlined,
-  InboxOutlined,
   ReloadOutlined,
 } from '@ant-design/icons'
-import type { RcFile } from 'antd/es/upload'
 import type { ColumnsType } from 'antd/es/table'
 import type { Submission } from '../../shared/api/contracts'
-import { ApiError, blocksCachedData, download, openDownloadUrl } from '../../shared/api/http'
-import { ApiAlert, CenterSpin, PageHeader, useDocumentTitle } from '../../shared/ui'
-import { formatSize, formatTime, validateFile } from '../../shared/files'
+import { blocksCachedData, download, openDownloadUrl } from '../../shared/api/http'
+import { ApiAlert, CenterSpin, useDocumentTitle, useSetCrumbText } from '../../shared/ui'
+import { formatSize, formatTime } from '../../shared/files'
+import { FlowCard } from '../student/FlowCard'
+import '../student/student.css'
 import { submissionApi } from './api'
-import { needsPolling, outcomeText } from './submission-state'
+import { isUploadFailed, needsPolling, outcomeText } from './submission-state'
 import { canGuideStudents, useSession } from '../auth/session'
 
-function expiresSoon(value: string): boolean {
-  return new Date(value).getTime() - Date.now() < 60_000
-}
-
-function UploadForm({ compact = false }: { compact?: boolean }) {
-  const [file, setFile] = useState<File | null>(null)
-  const [validation, setValidation] = useState<string | null>(null)
-  const [progress, setProgress] = useState<number | null>(null)
-  const [pendingId, setPendingId] = useState<string | null>(null)
-  const [uploaded, setUploaded] = useState(false)
-  const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
-  const abortRef = useRef<AbortController | null>(null)
-  const mountedRef = useRef(true)
-  const { user } = useSession()
-  const client = useQueryClient()
-  const navigate = useNavigate()
-  const mode = useQuery({
-    queryKey: ['transfer-mode'],
-    queryFn: ({ signal }) => submissionApi.transferMode(signal),
-    staleTime: 5 * 60 * 1000,
-    retry: false,
-  })
-  const direct = mode.data === 'direct'
-  function refreshSubmissionList() {
-    void client.invalidateQueries({ queryKey: ['submissions'] })
-  }
-  function completeSuccess(submitted: Submission) {
-    if (!mountedRef.current) return
-    abortRef.current = null
-    setPendingId(null)
-    setUploaded(false)
-    setProgress(null)
-    client.setQueryData(['submission', submitted.id], submitted)
-    refreshSubmissionList()
-    navigate(`/submissions/${submitted.id}`)
-  }
-  const retry = useMutation({
-    mutationFn: async (id: string) => {
-      const submitted = await submissionApi.completeUpload(id)
-      refreshSubmissionList()
-      return submitted
-    },
-    onSuccess: completeSuccess,
-    onError: refreshSubmissionList,
-  })
-  const upload = useMutation({
-    mutationFn: async (selected: File) => {
-      if (!direct) {
-        const submitted = await submissionApi.upload(selected)
-        refreshSubmissionList()
-        return submitted
-      }
-      setProgress(0)
-      const controller = new AbortController()
-      abortRef.current = controller
-      let ticket = await submissionApi.createUpload(selected.name, selected.size)
-      setPendingId(ticket.submissionId)
-      if (expiresSoon(ticket.expiresAt))
-        ticket = await submissionApi.refreshUpload(ticket.submissionId)
-      try {
-        await submissionApi.uploadToCos(ticket, selected, setProgress, controller.signal)
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 403) throw error
-        ticket = await submissionApi.refreshUpload(ticket.submissionId)
-        await submissionApi.uploadToCos(ticket, selected, setProgress, controller.signal)
-      }
-      setUploaded(true)
-      const submitted = await submissionApi.completeUpload(ticket.submissionId)
-      refreshSubmissionList()
-      return submitted
-    },
-    onSuccess: completeSuccess,
-    onError: refreshSubmissionList,
-  })
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-  useEffect(() => {
-    if (!selectedUserId || !user || user.id === selectedUserId) return
-    abortRef.current?.abort()
-    abortRef.current = null
-    setFile(null)
-    setProgress(null)
-    setPendingId(null)
-    setUploaded(false)
-    setSelectedUserId(null)
-    setValidation('登录身份已变化，请重新选择文件。')
-  }, [selectedUserId, user])
-  const busy = upload.isPending || retry.isPending
-  const beforeUpload: UploadProps['beforeUpload'] = (next) => {
-    if (busy) return Upload.LIST_IGNORE
-    upload.reset()
-    retry.reset()
-    setProgress(null)
-    setPendingId(null)
-    setUploaded(false)
-    setValidation(null)
-    const error = validateFile(next as File, 'docx')
-    setValidation(error)
-    if (error) {
-      setFile(null)
-      setSelectedUserId(null)
-      return Upload.LIST_IGNORE
-    }
-    setFile(next as File)
-    setSelectedUserId(user?.id ?? null)
-    return false
-  }
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (!file || validation) return
-    if (selectedUserId && user?.id !== selectedUserId) {
-      setFile(null)
-      setSelectedUserId(null)
-      setValidation('登录身份已变化，请重新选择文件。')
-      return
-    }
-    upload.mutate(file)
-  }
-  return (
-    <Card
-      title="提交新版本"
-      size="small"
-      className={compact ? 'upload-compact' : undefined}
-      style={compact ? { height: '100%' } : { marginBottom: 16 }}
-    >
-      <Typography.Paragraph type="secondary">
-        支持 .docx 文件，最大 50 MB。审核完成后下载批注论文。
-      </Typography.Paragraph>
-      <form onSubmit={submit}>
-        <Upload.Dragger
-          accept=".docx"
-          multiple={false}
-          maxCount={1}
-          fileList={
-            file
-              ? [
-                  { uid: file.name, name: file.name, size: file.size, status: 'done' } as RcFile & {
-                    status: 'done'
-                  },
-                ]
-              : []
-          }
-          beforeUpload={beforeUpload}
-          onRemove={() => {
-            if (busy) return false
-            setFile(null)
-            setSelectedUserId(null)
-            return true
-          }}
-          disabled={busy}
-        >
-          <p className="ant-upload-drag-icon">
-            <InboxOutlined />
-          </p>
-          <p className="ant-upload-text">点击选择或将论文拖放到此处</p>
-          <p className="ant-upload-hint">每次只能提交一篇论文，每次提交都会保留独立的审核记录。</p>
-        </Upload.Dragger>
-        {progress !== null && upload.isPending && (
-          <Progress percent={progress} status="active" style={{ marginTop: 12 }} />
-        )}
-        <ApiAlert error={validation ?? upload.error ?? retry.error} />
-        <Space style={{ marginTop: 16, width: '100%', justifyContent: 'center' }}>
-          <Button
-            type="primary"
-            htmlType="submit"
-            loading={busy}
-            disabled={!file || busy || mode.isPending}
-          >
-            {busy
-              ? direct && progress !== null
-                ? `正在上传 ${progress}%`
-                : '正在上传，请稍候…'
-              : '提交审核'}
-          </Button>
-          {pendingId && !busy && upload.isError && (
-            <Button
-              onClick={() => {
-                if (uploaded) {
-                  retry.mutate(pendingId)
-                } else if (file) {
-                  upload.mutate(file)
-                }
-              }}
-            >
-              {uploaded ? '重试完成上传' : '重新上传'}
-            </Button>
-          )}
-        </Space>
-      </form>
-    </Card>
-  )
-}
-
-export function StatusTag({ submission }: { submission: Submission }) {
-  const color =
-    submission.status === 'SUCCESS'
-      ? 'success'
-      : submission.status === 'FAILED'
-        ? 'error'
-        : submission.status === 'PROCESSING'
+function StatusTag({ submission }: { submission: Submission }) {
+  const color = isUploadFailed(submission)
+    ? 'default'
+    : submission.status === 'PENDING'
+      ? submission.uploadReserved
+        ? 'processing'
+        : 'default'
+      : submission.status === 'SUCCESS'
+        ? submission.problemCount === null
           ? 'processing'
-          : 'default'
-  const text =
-    submission.status === 'PENDING' && submission.uploadReserved
-      ? '上传中'
-      : outcomeText(submission.status, submission.problemCount)
-  return <Tag color={color}>{text}</Tag>
+          : submission.problemCount === 0
+            ? 'success'
+            : 'error'
+        : submission.status === 'FAILED'
+          ? 'error'
+          : submission.status === 'PROCESSING'
+            ? 'processing'
+            : 'default'
+  return <Tag color={color}>{outcomeText(submission)}</Tag>
+}
+
+type StepState = 'done' | 'active' | 'wait' | 'fail'
+
+type StepItem = { key: string; label: string; note: string; state: StepState }
+
+function finishStep(data: Submission, uploadFailed: boolean): StepItem {
+  if (data.status === 'SUCCESS')
+    return { key: 'finish', label: '审核完成', note: '已生成批注论文与检查报告', state: 'done' }
+  if (uploadFailed)
+    return { key: 'finish', label: '审核未开始', note: '未生成批注，请重新提交', state: 'wait' }
+  if (data.status === 'FAILED')
+    return { key: 'finish', label: '审核中断', note: '本次审核中断，未生成批注', state: 'fail' }
+  if (data.status === 'PROCESSING')
+    return { key: 'finish', label: '审核进行中', note: '正在生成批注与检查报告', state: 'active' }
+  return { key: 'finish', label: '待审核', note: '等待进入审核', state: 'wait' }
 }
 
 const listColumns: ColumnsType<Submission> = [
@@ -348,20 +158,85 @@ export function SubmissionList({
   )
 }
 
-export function StudentSubmissionsPage() {
-  useDocumentTitle('我的论文')
+/** 审核结论横幅：先看结论，再看下一步该做什么。 */
+function renderBanner(data: Submission) {
+  if (data.status === 'FAILED')
+    return isUploadFailed(data) ? (
+      <div className="sd-fail">
+        <strong>论文未上传成功</strong>
+        <p>{data.errorMessage || '请重新上传论文；若多次失败，请联系管理员。'}</p>
+      </div>
+    ) : (
+      <div className="sd-fail">
+        <strong>本次审核未完成</strong>
+        <p>{data.errorMessage || '请重新提交论文；若多次失败，请联系管理员。'}</p>
+      </div>
+    )
+  if (data.status === 'PENDING')
+    return (
+      <div className="sd-banner is-run">
+        <span className="sd-banner-state">
+          {data.uploadReserved ? '上传中' : '排队中'}
+          <span className="sd-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        </span>
+        <p>
+          {data.uploadReserved
+            ? '文件正在上传，完成后自动进入审核，页面会自动刷新。'
+            : '已进入审核队列，等待开始检测；页面每 3 秒自动刷新一次。'}
+        </p>
+      </div>
+    )
+  if (data.status === 'PROCESSING')
+    return (
+      <div className="sd-banner is-run">
+        <span className="sd-banner-state">
+          审核中
+          <span className="sd-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        </span>
+        <p>{'正在核对格式规则，完成后自动显示问题数量；页面每 3 秒自动刷新一次。'}</p>
+      </div>
+    )
+  if (data.problemCount === 0)
+    return (
+      <div className="sd-banner is-ok">
+        <div className="sd-hero-num">
+          <b>0</b>
+          <span>处问题</span>
+        </div>
+        <p>{'本次审核未发现格式问题，格式已符合模板要求。'}</p>
+      </div>
+    )
+  if (data.problemCount === null)
+    return (
+      <div className="sd-banner is-run">
+        <div className="sd-hero-num">
+          <b>—</b>
+          <span>统计暂不可用</span>
+        </div>
+        <p>{'审核已完成，但问题统计暂不可用；请下载批注论文查看具体修改建议，或刷新页面重试。'}</p>
+      </div>
+    )
   return (
-    <>
-      <PageHeader title="我的论文" />
-      <Row gutter={16} align="stretch">
-        <Col xs={24} xl={9}>
-          <UploadForm compact />
-        </Col>
-        <Col xs={24} xl={15}>
-          <SubmissionList pageSize={10} fixedHeight />
-        </Col>
-      </Row>
-    </>
+    <div className="sd-banner">
+      <div className="sd-hero-num">
+        <b>{data.problemCount}</b>
+        <span>处待修改</span>
+      </div>
+      <p>
+        本次审核共发现 <b>{`${data.problemCount} 个格式问题`}</b>
+        {
+          '，下载批注论文可在 Word 中直接定位到每一处修改建议；修改完成后回到「我的论文」重新提交即可。'
+        }
+      </p>
+    </div>
   )
 }
 
@@ -397,136 +272,184 @@ export function SubmissionDetailPage() {
     },
   })
   const data = blocksCachedData(detail.error) ? undefined : detail.data
-  useDocumentTitle(data ? `第 ${data.submissionNumber} 次提交` : '提交详情')
+  const crumb = data ? `第 ${data.submissionNumber} 次提交` : null
+  useDocumentTitle(crumb ?? '提交详情')
+  const setCrumbText = useSetCrumbText()
+  useEffect(() => {
+    setCrumbText(crumb)
+    return () => setCrumbText(null)
+  }, [crumb, setCrumbText])
   if (detail.isPending) return <CenterSpin tip="正在读取提交记录…" />
   const back = canGuideStudents(user)
     ? data
       ? `/teacher/students/${data.studentId}`
       : '/teacher/students'
     : '/student/submissions'
+  const uploadFailed = data ? isUploadFailed(data) : false
+  const steps: StepItem[] = data
+    ? [
+        {
+          key: 'submit',
+          label: uploadFailed || data.uploadReserved ? '上传论文' : '提交论文',
+          note: data.uploadReserved
+            ? '文件上传中，完成后自动进入审核'
+            : uploadFailed
+              ? '文件未上传完成'
+              : '原文件已保存并登记版本',
+          state: data.uploadReserved ? 'active' : uploadFailed ? 'fail' : 'done',
+        },
+        {
+          key: 'review',
+          label: '开始审核',
+          note: data.startedAt
+            ? '进入格式规则检测'
+            : uploadFailed
+              ? '未进入检测队列'
+              : '等待进入检测队列',
+          state: data.startedAt ? 'done' : 'wait',
+        },
+        finishStep(data, uploadFailed),
+      ]
+    : []
+
   return (
-    <>
-      <Link to={back}>
-        <Button type="link" icon={<ArrowLeftOutlined />} style={{ paddingLeft: 0 }}>
-          返回提交列表
-        </Button>
-      </Link>
-      <PageHeader
-        title={data ? `第 ${data.submissionNumber} 次提交` : '提交详情'}
-        description={data?.originalFilename}
-        extra={
-          <Button loading={detail.isFetching} onClick={() => void detail.refetch()}>
-            刷新状态
-          </Button>
-        }
-      />
+    <div className="sd-page">
+      <header className="sd-head">
+        <div className="sd-head-main">
+          <Link className="sd-back" to={back} title="返回提交列表" aria-label="返回提交列表">
+            <ArrowLeftOutlined />
+          </Link>
+          <div className="sd-head-text">
+            <h1 className="sd-title">{crumb ?? '提交详情'}</h1>
+          </div>
+        </div>
+        <button type="button" className="sd-ghost" onClick={() => void detail.refetch()}>
+          <ReloadOutlined spin={detail.isFetching} />
+          刷新状态
+        </button>
+      </header>
+
       <ApiAlert error={detail.error} retry={() => void detail.refetch()} />
       {detail.isError && data && (
         <Alert
           type="warning"
           showIcon
-          style={{ marginBottom: 16 }}
+          style={{ marginTop: 12 }}
           title="刷新未成功，以下为上次获取的状态。任务状态以刷新后的结果为准。"
         />
       )}
+
       {data && (
-        <Card>
-          <Space size={16} align="center" wrap>
-            <StatusTag submission={data} />
-            {data.uploadReserved && (
-              <Typography.Text type="secondary">文件正在上传，完成后自动进入审核。</Typography.Text>
-            )}
-            {!data.uploadReserved && needsPolling(data.status) && (
-              <Typography.Text type="secondary">页面会自动更新审核进度。</Typography.Text>
-            )}
-          </Space>
-          <Descriptions column={1} bordered style={{ marginTop: 16 }}>
-            <Descriptions.Item label="提交时间">{formatTime(data.createdAt)}</Descriptions.Item>
-            <Descriptions.Item label="文件大小">{formatSize(data.fileSize)}</Descriptions.Item>
-            <Descriptions.Item label="审核完成时间">
-              {formatTime(data.finishedAt)}
-            </Descriptions.Item>
-          </Descriptions>
-          {data.status === 'FAILED' && (
-            <Alert
-              type="error"
-              showIcon
-              style={{ marginTop: 16 }}
-              title={data.errorMessage || '本次审核未完成，请重新提交论文或联系管理员。'}
-            />
-          )}
-          {data.status === 'SUCCESS' && (
-            <div style={{ marginTop: 16 }}>
-              <Typography.Title level={5}>审核结果</Typography.Title>
-              <Typography.Paragraph>
-                {data.problemCount === 0
-                  ? '本次审核未发现格式问题。'
-                  : data.problemCount !== null
-                    ? `共发现 ${data.problemCount} 个问题，请下载批注论文查看修改建议。`
-                    : '问题统计暂不可用，请刷新后查看。'}
-              </Typography.Paragraph>
-              {data.byScope && Object.keys(data.byScope).length > 0 && (
-                <Table
-                  size="small"
-                  rowKey="scope"
-                  pagination={false}
-                  dataSource={Object.entries(data.byScope).map(([scope, count]) => ({
-                    scope,
-                    count,
-                  }))}
-                  columns={[
-                    { title: '部分', dataIndex: 'scope', key: 'scope' },
-                    { title: '问题数', dataIndex: 'count', key: 'count', width: 120 },
-                  ]}
-                />
-              )}
+        <div className="sd-stack">
+          <section className="sd-card sd-a" aria-label="本次提交的文件">
+            <div className="sd-a-top">
+              <div className="sd-a-main">
+                <span className="mp-file-icon" aria-hidden="true">
+                  W
+                </span>
+                <div className="sd-file-main">
+                  <div className="sd-file-name" title={data.originalFilename}>
+                    {data.originalFilename}
+                  </div>
+                </div>
+              </div>
+              <div className="sd-a-actions">
+                {data.canDownloadOriginal && (
+                  <button
+                    type="button"
+                    className="sd-btn"
+                    disabled={fileDownload.isPending}
+                    onClick={() =>
+                      fileDownload.mutate({ kind: 'original', name: data.originalFilename })
+                    }
+                  >
+                    <DownloadOutlined />
+                    下载原始论文
+                  </button>
+                )}
+                {data.status === 'SUCCESS' && data.canDownloadReport && (
+                  <button
+                    type="button"
+                    className="sd-btn"
+                    disabled={fileDownload.isPending}
+                    onClick={() =>
+                      fileDownload.mutate({
+                        kind: 'report',
+                        name: data.originalFilename.replace(/\.docx$/i, '-检查报告.docx'),
+                      })
+                    }
+                  >
+                    <DownloadOutlined />
+                    下载检查报告
+                  </button>
+                )}
+                {data.status === 'SUCCESS' && data.canDownloadMarked && (
+                  <button
+                    type="button"
+                    className="sd-btn sd-btn-primary"
+                    disabled={fileDownload.isPending}
+                    onClick={() =>
+                      fileDownload.mutate({
+                        kind: 'marked',
+                        name: data.originalFilename.replace(/\.docx$/i, '.marked.docx'),
+                      })
+                    }
+                  >
+                    <DownloadOutlined />
+                    下载批注论文
+                  </button>
+                )}
+              </div>
             </div>
-          )}
-          <Space wrap style={{ marginTop: 16 }}>
-            {data.status !== 'FAILED' && data.canDownloadOriginal && (
-              <Button
-                icon={<DownloadOutlined />}
-                loading={fileDownload.isPending}
-                onClick={() =>
-                  fileDownload.mutate({ kind: 'original', name: data.originalFilename })
-                }
-              >
-                下载原始论文
-              </Button>
-            )}
-            {data.status === 'SUCCESS' && data.canDownloadMarked && (
-              <Button
-                type="primary"
-                icon={<DownloadOutlined />}
-                loading={fileDownload.isPending}
-                onClick={() =>
-                  fileDownload.mutate({
-                    kind: 'marked',
-                    name: data.originalFilename.replace(/\.docx$/i, '.marked.docx'),
-                  })
-                }
-              >
-                下载批注论文
-              </Button>
-            )}
-            {data.status === 'SUCCESS' && data.canDownloadReport && (
-              <Button
-                icon={<DownloadOutlined />}
-                loading={fileDownload.isPending}
-                onClick={() =>
-                  fileDownload.mutate({
-                    kind: 'report',
-                    name: data.originalFilename.replace(/\.docx$/i, '-检查报告.docx'),
-                  })
-                }
-              >
-                下载检查报告
-              </Button>
-            )}
-          </Space>
-          <ApiAlert error={fileDownload.error} />
-        </Card>
+
+            <ApiAlert error={fileDownload.error} />
+
+            <dl className="sd-a-facts">
+              <div>
+                <dt>提交时间</dt>
+                <dd>{formatTime(data.createdAt)}</dd>
+              </div>
+              <div>
+                <dt>文件大小</dt>
+                <dd>{formatSize(data.fileSize)}</dd>
+              </div>
+              <div>
+                <dt>{data.status === 'SUCCESS' ? '审核完成时间' : '结束时间'}</dt>
+                <dd>{data.finishedAt ? formatTime(data.finishedAt) : '—'}</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section className="sd-card sd-b">
+            <header className="sd-card-head">
+              <h2>审核结果</h2>
+            </header>
+            <div role="status">{renderBanner(data)}</div>
+            <ol className="tl">
+              {steps.map((step) => (
+                <li
+                  key={step.key}
+                  className={step.state === 'done' ? 'tl-row' : `tl-row is-${step.state}`}
+                >
+                  <span className="tl-dot">
+                    {step.state === 'done' ? (
+                      <CheckOutlined />
+                    ) : step.state === 'fail' ? (
+                      <CloseOutlined />
+                    ) : null}
+                  </span>
+                  <div className="tl-txt">
+                    <b>{step.label}</b>
+                    <i>{step.note}</i>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+        </div>
       )}
-    </>
+
+      <FlowCard />
+    </div>
   )
 }

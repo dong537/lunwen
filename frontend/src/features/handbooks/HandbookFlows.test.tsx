@@ -137,7 +137,7 @@ it('上传中禁止替换和重复提交，离页后的响应不会跳转或写�
   expect(document.querySelector('input[type="file"]')).toBeDisabled()
   expect(screen.getByRole('button', { name: '正在上传，请稍候…' })).toBeDisabled()
   expect(screen.getByRole('button', { name: '移除' })).toBeDisabled()
-  await browser.click(screen.getByRole('menuitem', { name: /个人信息/ }))
+  await browser.click(screen.getByRole('link', { name: /个人信息/ }))
   await act(async () => {
     finishUpload!(ok(inspection))
   })
@@ -171,7 +171,8 @@ it('切换账号后清除前一学生的手册和选中文件', async () => {
   )
   switched = true
   await act(() => client.invalidateQueries({ queryKey: ['session'] }))
-  expect(await screen.findByText('当前学生')).toBeInTheDocument()
+  // StudentShell 会在侧栏用户卡片和顶栏账号按钮各显示一次姓名，因此用 findAllByText
+  expect(await screen.findAllByText('当前学生')).not.toHaveLength(0)
   await waitFor(() => expect(screen.queryByText('手册.docx')).not.toBeInTheDocument())
   expect(screen.queryByText('上一账号选择.docx')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '检查手册' })).toBeDisabled()

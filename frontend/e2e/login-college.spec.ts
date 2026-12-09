@@ -334,9 +334,7 @@ test('学院错误在表单中显示并保留输入，改选学院可恢复登�
 test('校级管理员可留空学院登录，不创建虚构学院选项', async ({ page }) => {
   const fixture = await installLogin(page)
   await page.goto('/login')
-  await expect(
-    page.getByText('校级管理员及未分配学院的账号可不选。', { exact: true }),
-  ).toBeVisible()
+  await expect(page.getByText('未分配学院的账号可不选', { exact: true })).toBeVisible()
   const college = page.getByRole('combobox', { name: '学院', exact: true })
   await college.click()
   await expect(page.getByRole('option')).toHaveCount(10)
