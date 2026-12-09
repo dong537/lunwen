@@ -8,10 +8,12 @@
     "dev:remote": "vite --config vite.config.ts --host 127.0.0.1 --mode remote",
     "test": "playwright test",
     "typecheck": "tsc -b",
-    "format": "prettier --write src vite.config.ts playwright.config.ts index.html",
-    "format:check": "prettier --check src vite.config.ts playwright.config.ts index.html",
+    "format": "prettier --write src tests vite.config.ts vitest.config.ts playwright.config.ts index.html",
+    "format:check": "prettier --check src tests vite.config.ts vitest.config.ts playwright.config.ts index.html",
     "build": "tsc -b && vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "test:e2e": "playwright test",
+    "test:unit": "vitest run"
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
@@ -29,6 +31,11 @@
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "prettier": "3.9.10"
+    "prettier": "3.9.10",
+    "@testing-library/jest-dom": "7.0.1",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.8",
+    "jsdom": "29.1.1",
+    "vitest": "5.0.5"
   }
 }

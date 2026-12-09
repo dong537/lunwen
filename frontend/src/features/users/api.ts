@@ -59,4 +59,9 @@ export const userApi = {
     ),
   reset: (id: string) =>
     api<User>('/admin/users/' + encodeURIComponent(id) + '/reset-password', { method: 'POST' }),
+  makeCollegeAdmin: (id: string, expectedCollegeCode: string) =>
+    api<User>('/admin/users/' + encodeURIComponent(id) + '/college-admin', {
+      method: 'POST',
+      json: { expectedCollegeCode },
+    }),
 }

@@ -25,6 +25,7 @@ import { ApiAlert, CenterSpin, PageHeader, useDocumentTitle } from '../../shared
 import { useSession } from '../auth/session'
 import { SubmissionList } from '../submissions/SubmissionPages'
 import { teacherApi } from './api'
+import { HandbookList } from '../handbooks/HandbookPages'
 
 const studentColumns: ColumnsType<StudentSummary> = [
   { title: '学号', dataIndex: 'username', key: 'username' },
@@ -275,6 +276,7 @@ export function TeacherStudentDetailPage() {
             description={`学号 ${student.data.username} · ${student.data.major || '专业未填写'} · 指导教师：${student.data.teacherName || '未分配'}`}
           />
           <SubmissionList studentId={id} pageSize={10} fixedHeight />
+          <HandbookList studentId={id} />
         </>
       )}
       {!student.data && (

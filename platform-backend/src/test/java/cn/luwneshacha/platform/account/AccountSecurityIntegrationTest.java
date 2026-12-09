@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import cn.luwneshacha.platform.auth.PasswordHasher;
 import cn.luwneshacha.platform.auth.CurrentUser;
+import cn.luwneshacha.platform.handbook.HandbookInspection;
+import cn.luwneshacha.platform.handbook.HandbookInspectionRepository;
 import cn.luwneshacha.platform.submission.SubmissionRepository;
 import cn.luwneshacha.platform.submission.SubmissionController;
 import cn.luwneshacha.platform.submission.SubmissionService;
@@ -56,8 +58,8 @@ class AccountSecurityIntegrationTest {
       "cn.luwneshacha.platform.common", "cn.luwneshacha.platform.importing"},
       excludeFilters = @ComponentScan.Filter(type = FilterType.ANNOTATION,
           classes = {SpringBootConfiguration.class, TestConfiguration.class}))
-  @EntityScan({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission"})
-  @EnableJpaRepositories({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission"})
+  @EntityScan({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission", "cn.luwneshacha.platform.handbook"})
+  @EnableJpaRepositories({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission", "cn.luwneshacha.platform.handbook"})
   static class TestApplication {
     @Bean SubmissionService submissionService(SubmissionRepository submissions, UserRepository users,
         org.springframework.transaction.PlatformTransactionManager transactions) {
@@ -77,11 +79,13 @@ class AccountSecurityIntegrationTest {
   @Autowired UserService accounts;
   @Autowired MajorCatalogRepository majors;
   @Autowired SubmissionRepository submissions;
+  @Autowired HandbookInspectionRepository handbooks;
   @Autowired JdbcTemplate database;
   @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
   User student;
 
   @BeforeEach void seed() {
+    handbooks.deleteAll();
     submissions.deleteAll();
     users.findAll().stream().filter(u -> u.getRole() == Role.STUDENT).forEach(users::delete);
     users.deleteAll();
@@ -431,6 +435,19 @@ class AccountSecurityIntegrationTest {
         .andExpect(status().isForbidden());
   }
 
+  @Test void deleteStudentWithOnlyHandbookHistoryDeactivatesAndPreservesHistory() throws Exception {
+    var inspection = handbooks.saveAndFlush(new HandbookInspection(java.util.UUID.randomUUID(), student.getId(),
+        "handbook.docx", 1, "a".repeat(64), java.time.Instant.now()));
+    assertFalse(submissions.existsByStudentId(student.getId()));
+    var session = login("admin", "AdminPassword1"); var csrf = csrf(session);
+
+    mvc.perform(delete("/api/admin/users/" + student.getId()).session(session).header(csrf.header(), csrf.token()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.outcome").value("DEACTIVATED"));
+
+    assertFalse(users.findById(student.getId()).orElseThrow().isActive());
+    assertEquals(student.getId(), handbooks.findById(inspection.getId()).orElseThrow().getStudentId());
+  }
+
   @Test void deleteStudentWithTeacherButNoSubmissionsPreservesTeacher() throws Exception {
     User teacher = users.save(new User("unused_student_teacher", passwords.encode("Password1"), Role.TEACHER,
         "指导教师", null, null, College.INFORMATION_ENGINEERING.name(), false));
@@ -704,6 +721,246 @@ class AccountSecurityIntegrationTest {
     mvc.perform(delete("/api/admin/users/" + adviser.getId()).session(session).header(csrf.header(), csrf.token()))
         .andExpect(status().isOk()).andExpect(jsonPath("$.data.outcome").value("DEACTIVATED"));
     assertTrue(users.existsById(adviser.getId()));
+  }
+
+  @Test void existingTeacherConversionPersistsTheRoleAndPreservesCredentialsIdentityAndStudentLinks() throws Exception {
+    String college = College.INFORMATION_ENGINEERING.name();
+    User teacher = users.saveAndFlush(new User("convert_teacher", passwords.encode("OriginalPassword42"), Role.TEACHER,
+        "原教师姓名", "计算机", null, college, false));
+    student.updateProfile(student.getName(), null, teacher.getId(), college);
+    users.saveAndFlush(student);
+    User before = users.findById(teacher.getId()).orElseThrow();
+    long total = users.count();
+    var teacherSession = login("convert_teacher", "OriginalPassword42");
+    var schoolSession = login("admin", "AdminPassword1"); var token = csrf(schoolSession);
+    mvc.perform(post("/api/admin/users").session(schoolSession).header(token.header(), token.token())
+        .contentType("application/json").content(json.writeValueAsBytes(Map.of("username", "convert_teacher",
+            "name", "不可覆盖", "role", "ADMIN", "collegeCode", College.EDUCATION_ARTS.name()))))
+        .andExpect(status().isConflict()).andExpect(jsonPath("$.error.code").value("TEACHER_ACCOUNT_EXISTS"));
+    assertEquals(Role.TEACHER, users.findById(teacher.getId()).orElseThrow().getRole());
+    mvc.perform(post("/api/admin/users/" + teacher.getId() + "/college-admin").session(schoolSession)
+        .header(token.header(), token.token()).contentType("application/json")
+        .content(json.writeValueAsBytes(Map.of("expectedCollegeCode", college))))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(teacher.getId().toString()))
+        .andExpect(jsonPath("$.data.role").value("ADMIN")).andExpect(jsonPath("$.data.major").isEmpty());
+    User converted = users.findById(teacher.getId()).orElseThrow();
+    assertEquals(Role.ADMIN, converted.getRole());
+    assertNull(converted.getMajor(), "V5 requires administrators to have no major");
+    assertEquals(before.getUsername(), converted.getUsername());
+    assertEquals(before.getName(), converted.getName());
+    assertEquals(before.getCollegeCode(), converted.getCollegeCode());
+    assertEquals(before.getPasswordHash(), converted.getPasswordHash());
+    assertEquals(before.getCreatedAt(), converted.getCreatedAt());
+    assertTrue(converted.getUpdatedAt().isAfter(before.getUpdatedAt()));
+    assertEquals(before.isMustChangePassword(), converted.isMustChangePassword());
+    assertEquals(before.isActive(), converted.isActive());
+    assertEquals(total, users.count());
+    assertEquals(teacher.getId(), users.findById(student.getId()).orElseThrow().getTeacherId());
+    mvc.perform(get("/api/admin/users").session(schoolSession).param("role", "TEACHER").param("q", "convert_teacher"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+    mvc.perform(get("/api/admin/users").session(schoolSession).param("role", "ADMIN").param("q", "convert_teacher"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1));
+    mvc.perform(get("/api/admin/teachers").session(schoolSession).param("collegeCode", college).param("q", "convert_teacher"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].id").value(teacher.getId().toString()));
+    mvc.perform(get("/api/auth/me").session(teacherSession)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.role").value("ADMIN")).andExpect(jsonPath("$.data.mustChangePassword").value(false));
+    mvc.perform(get("/api/admin/users").session(teacherSession).param("role", "STUDENT"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].teacherId").value(teacher.getId().toString()));
+    mvc.perform(get("/api/teacher/statistics").session(teacherSession)).andExpect(status().isForbidden());
+    mvc.perform(post("/api/admin/users/" + teacher.getId() + "/college-admin").session(schoolSession)
+        .header(token.header(), token.token()).contentType("application/json")
+        .content(json.writeValueAsBytes(Map.of("expectedCollegeCode", college))))
+        .andExpect(status().isConflict()).andExpect(jsonPath("$.error.code").value("TEACHER_REQUIRED"));
+    assertTrue(passwords.matches("OriginalPassword42", converted.getPasswordHash()));
+  }
+
+  @Test void convertingATeacherDoesNotClearMandatoryPasswordChange() throws Exception {
+    String college = College.INFORMATION_ENGINEERING.name();
+    User teacher = users.saveAndFlush(new User("restricted_convert", passwords.encode("OriginalPassword42"), Role.TEACHER,
+        "待改密教师", "计算机", null, college, true));
+    String hash = teacher.getPasswordHash();
+    var previous = login("restricted_convert", "OriginalPassword42");
+    var school = login("admin", "AdminPassword1"); var token = csrf(school);
+    mvc.perform(post("/api/admin/users/" + teacher.getId() + "/college-admin").session(school)
+        .header(token.header(), token.token()).contentType("application/json")
+        .content(json.writeValueAsBytes(Map.of("expectedCollegeCode", college))))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.mustChangePassword").value(true));
+    User converted = users.findById(teacher.getId()).orElseThrow();
+    assertEquals(hash, converted.getPasswordHash());
+    assertEquals(Role.ADMIN, converted.getRole());
+    assertTrue(converted.isMustChangePassword());
+    mvc.perform(get("/api/auth/me").session(previous)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.role").value("ADMIN")).andExpect(jsonPath("$.data.mustChangePassword").value(true));
+    mvc.perform(get("/api/admin/users").session(previous).param("role", "STUDENT"))
+        .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.code").value("PASSWORD_CHANGE_REQUIRED"));
+  }
+
+  @Test void conversionWaitsForTheTargetLockAndRejectsACollegeChangedAfterConfirmation() throws Exception {
+    String college = College.INFORMATION_ENGINEERING.name();
+    User teacher = users.saveAndFlush(new User("moving_convert", passwords.encode("OriginalPassword42"), Role.TEACHER,
+        "转院教师", "计算机", null, college, false));
+    var actor = CurrentUser.from(users.findByUsername("admin").orElseThrow());
+    var locked = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var attempting = new java.util.concurrent.CountDownLatch(1);
+    try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      var move = executor.submit(() -> new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> {
+        User current = users.findByIdForUpdate(teacher.getId()).orElseThrow();
+        current.updateProfile(current.getName(), current.getMajor(), null, College.EDUCATION_ARTS.name());
+        users.saveAndFlush(current);
+        holdConversionLock(locked, release);
+        return null;
+      }));
+      assertTrue(locked.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      var conversion = executor.submit(() -> {
+        attempting.countDown();
+        try { accounts.makeCollegeAdmin(actor, teacher.getId(), new UserService.MakeCollegeAdmin(college)); return null; }
+        catch (cn.luwneshacha.platform.common.ApiException error) { return error; }
+      });
+      assertTrue(attempting.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      try { assertThrows(java.util.concurrent.TimeoutException.class, () -> conversion.get(1, java.util.concurrent.TimeUnit.SECONDS)); }
+      finally { release.countDown(); }
+      move.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      var error = conversion.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      assertNotNull(error);
+      assertEquals("ACCOUNT_CHANGED", error.code());
+      assertEquals(409, error.status().value());
+    } finally { release.countDown(); }
+    User result = users.findById(teacher.getId()).orElseThrow();
+    assertEquals(Role.TEACHER, result.getRole());
+    assertEquals(College.EDUCATION_ARTS.name(), result.getCollegeCode());
+    assertEquals("计算机", result.getMajor());
+    assertEquals(teacher.getPasswordHash(), result.getPasswordHash());
+  }
+
+  @Test void conversionPreservesTheLatestLockedProfilePasswordAndMandatoryChangeState() throws Exception {
+    String college = College.INFORMATION_ENGINEERING.name();
+    User teacher = users.saveAndFlush(new User("updated_convert", passwords.encode("OriginalPassword42"), Role.TEACHER,
+        "原教师", "计算机", null, college, false));
+    var actor = CurrentUser.from(users.findByUsername("admin").orElseThrow());
+    String latestHash = passwords.encode("ConcurrentPassword42");
+    var locked = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var attempting = new java.util.concurrent.CountDownLatch(1);
+    try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      var update = executor.submit(() -> new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> {
+        User current = users.findByIdForUpdate(teacher.getId()).orElseThrow();
+        current.updateProfile("并发更新后的姓名", current.getMajor(), null, college);
+        current.changePassword(latestHash, true);
+        users.saveAndFlush(current);
+        holdConversionLock(locked, release);
+        return null;
+      }));
+      assertTrue(locked.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      var conversion = executor.submit(() -> {
+        attempting.countDown();
+        return accounts.makeCollegeAdmin(actor, teacher.getId(), new UserService.MakeCollegeAdmin(college));
+      });
+      assertTrue(attempting.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      try { assertThrows(java.util.concurrent.TimeoutException.class, () -> conversion.get(1, java.util.concurrent.TimeUnit.SECONDS)); }
+      finally { release.countDown(); }
+      update.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      assertEquals(Role.ADMIN, conversion.get(5, java.util.concurrent.TimeUnit.SECONDS).role());
+    } finally { release.countDown(); }
+    User result = users.findById(teacher.getId()).orElseThrow();
+    assertEquals(Role.ADMIN, result.getRole());
+    assertNull(result.getMajor());
+    assertEquals("并发更新后的姓名", result.getName());
+    assertEquals(latestHash, result.getPasswordHash());
+    assertTrue(result.isMustChangePassword());
+  }
+
+  @Test void conversionWaitsForDeactivationAndRejectsTheLatestInactiveTeacher() throws Exception {
+    String college = College.INFORMATION_ENGINEERING.name();
+    User teacher = users.saveAndFlush(new User("inactive_convert", passwords.encode("OriginalPassword42"), Role.TEACHER,
+        "停用教师", "计算机", null, college, false));
+    var actor = CurrentUser.from(users.findByUsername("admin").orElseThrow());
+    var locked = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var attempting = new java.util.concurrent.CountDownLatch(1);
+    try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      var deactivate = executor.submit(() -> new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> {
+        User current = users.findByIdForUpdate(teacher.getId()).orElseThrow();
+        current.setActive(false);
+        users.saveAndFlush(current);
+        holdConversionLock(locked, release);
+        return null;
+      }));
+      assertTrue(locked.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      var conversion = executor.submit(() -> {
+        attempting.countDown();
+        try { accounts.makeCollegeAdmin(actor, teacher.getId(), new UserService.MakeCollegeAdmin(college)); return null; }
+        catch (cn.luwneshacha.platform.common.ApiException error) { return error; }
+      });
+      assertTrue(attempting.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      try { assertThrows(java.util.concurrent.TimeoutException.class, () -> conversion.get(1, java.util.concurrent.TimeUnit.SECONDS)); }
+      finally { release.countDown(); }
+      deactivate.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      var error = conversion.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      assertNotNull(error);
+      assertEquals("ACCOUNT_INACTIVE", error.code());
+      assertEquals(409, error.status().value());
+    } finally { release.countDown(); }
+    User result = users.findById(teacher.getId()).orElseThrow();
+    assertFalse(result.isActive());
+    assertEquals(Role.TEACHER, result.getRole());
+    assertEquals("计算机", result.getMajor());
+    assertEquals(teacher.getPasswordHash(), result.getPasswordHash());
+  }
+
+  @Test void concurrentConversionsByDifferentSchoolAdministratorsProduceOneSuccessAndOneConflict() throws Exception {
+    String college = College.INFORMATION_ENGINEERING.name();
+    User teacher = users.saveAndFlush(new User("contended_convert", passwords.encode("OriginalPassword42"), Role.TEACHER,
+        "并发转换教师", "计算机", null, college, false));
+    User secondAdmin = users.saveAndFlush(new User("second_convert_admin", passwords.encode("AdminPassword42"), Role.ADMIN,
+        "另一校管", null, null, null, false));
+    var firstActor = CurrentUser.from(users.findByUsername("admin").orElseThrow());
+    var secondActor = CurrentUser.from(secondAdmin);
+    long total = users.count();
+    var locked = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var attempting = new java.util.concurrent.CountDownLatch(2);
+    try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      var blocker = executor.submit(() -> new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> {
+        users.findByIdForUpdate(teacher.getId()).orElseThrow();
+        holdConversionLock(locked, release);
+        return null;
+      }));
+      assertTrue(locked.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      java.util.function.Function<CurrentUser, String> convert = actor -> {
+        attempting.countDown();
+        try { return accounts.makeCollegeAdmin(actor, teacher.getId(), new UserService.MakeCollegeAdmin(college)).role().name(); }
+        catch (cn.luwneshacha.platform.common.ApiException error) { return error.code(); }
+      };
+      var first = executor.submit(() -> convert.apply(firstActor));
+      var second = executor.submit(() -> convert.apply(secondActor));
+      assertTrue(attempting.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      try {
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> first.get(1, java.util.concurrent.TimeUnit.SECONDS));
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> second.get(1, java.util.concurrent.TimeUnit.SECONDS));
+      } finally { release.countDown(); }
+      blocker.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      assertEquals(java.util.Set.of("ADMIN", "TEACHER_REQUIRED"), java.util.Set.of(
+          first.get(5, java.util.concurrent.TimeUnit.SECONDS), second.get(5, java.util.concurrent.TimeUnit.SECONDS)));
+    } finally { release.countDown(); }
+    User result = users.findById(teacher.getId()).orElseThrow();
+    assertEquals(Role.ADMIN, result.getRole());
+    assertNull(result.getMajor());
+    assertTrue(result.isActive());
+    assertEquals(college, result.getCollegeCode());
+    assertEquals(teacher.getPasswordHash(), result.getPasswordHash());
+    assertEquals(total, users.count());
+  }
+
+  private static void holdConversionLock(java.util.concurrent.CountDownLatch locked,
+      java.util.concurrent.CountDownLatch release) {
+    locked.countDown();
+    try {
+      if (!release.await(15, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("release timed out");
+    } catch (InterruptedException error) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(error);
+    }
   }
 
   private MockHttpSession login(String username, String password) throws Exception {

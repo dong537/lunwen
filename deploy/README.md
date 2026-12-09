@@ -10,6 +10,7 @@
   - `15688463267/thesis-frontend`
 - 镜像 tag：`sha-<完整 commit>` 和 `latest`。
 - CI 不运行测试。
+- `.github/workflows/verify.yml` 独立执行两后端 Maven 验证、平台 PostgreSQL 集成测试和前端类型、格式、浏览器与构建检查。
 
 ## CD
 
@@ -71,3 +72,20 @@ gh workflow run rollback-thesis-engine -R dong537/lunwen --ref main \
 该工作流复用生产 SSH Secrets、已登记的主机指纹、部署并发组和服务器 deploy.lock，只拉取与重建 frontend。它验证前端镜像 ID、健康检查、前端反向代理到平台的 /api/health，并断言 backend、platform、postgres 的容器 ID 不变。失败时优先从本机实际运行过的镜像恢复前端，不修改 release.env、current-tag、backend-current-tag 或数据库；成功后单独记录 frontend-current-tag。实际运行镜像以容器状态为准。发布后核对公网首页和 /api/health，以及审核引擎仍是已回退的镜像。
 
 改动脚本时运行 bash -n deploy/deploy-frontend.sh 与 bash deploy/test-deploy-frontend.sh。隔离测试不连接生产 Docker 或服务器。
+
+### 同时发布平台后端和前端，保留审核引擎
+
+账号等平台功能变更使用 `.github/workflows/deploy-platform-frontend.yml`，不要触发整站部署：
+
+```bash
+gh workflow run deploy-platform-frontend -R dong537/lunwen --ref main \
+  -f image_tag=sha-<40位完整提交号>
+```
+
+- 仅允许 main 上已有提交，要求目标 SHA 的最新 main/push `verify.yml` 和 `ci.yml` 均已成功，且平台与前端镜像均存在。
+- 复用生产 SSH 主机指纹、`deploy-production` 并发组及服务器 `deploy.lock`。先记录四个服务的实际容器 ID、镜像引用和镜像 ID，再拉取两个目标镜像；两者均就绪后才更新容器。
+- 只用 `--no-deps --force-recreate --pull never` 先更新 platform，检查健康和到现有审核引擎的连通性，再重建 frontend 以刷新反向代理 DNS。
+- 检查目标镜像、容器健康、前端代理与公网首页/API；要求 backend、postgres 的容器 ID 和镜像 ID 前后均不变。
+- 失败时分别恢复 platform、frontend 原来实际使用的镜像，两者不要求同一 SHA；platform 重建后也会重建原前端以刷新 DNS。回滚成功仍将本次发布标记为失败，恢复失败明确报错。
+- 不写 `.env`、Compose、`release.env` 或任何版本 tag 文件，不修改业务数据。实际运行版本以 Docker 容器为准；平台启动仍会执行仓库已存在的 Flyway 迁移，发布前必须核对迁移差异及回滚兼容性。
+- 本地验证：`bash -n deploy/deploy-platform-frontend.sh`、`bash -n deploy/test-deploy-platform-frontend.sh`、`bash deploy/test-deploy-platform-frontend.sh`。合同测试使用隔离命令替身，不连接生产服务器。

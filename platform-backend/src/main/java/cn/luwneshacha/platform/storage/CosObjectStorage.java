@@ -90,8 +90,7 @@ public class CosObjectStorage implements ObjectStorage {
     };
   }
   @Override public void deletePrefix(String prefix) throws IOException {
-    if (!prefix.matches("submissions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(?:attempt-[1-3]/)?"))
-      throw new IllegalArgumentException("invalid submission prefix");
+    if (!validCleanupPrefix(prefix)) throw new IllegalArgumentException("invalid cleanup prefix");
     try {
       String marker = null;
       do {
@@ -102,6 +101,10 @@ public class CosObjectStorage implements ObjectStorage {
         marker = listing.isTruncated() ? listing.getNextMarker() : null;
       } while (marker != null);
     } catch (RuntimeException error) { throw failure("cleanup",error); }
+  }
+  static boolean validCleanupPrefix(String prefix) {
+    return prefix != null && (prefix.matches("submissions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(?:attempt-[1-3]/)?")
+        || prefix.matches("handbooks/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/"));
   }
   static IOException failure(String operation,Exception error) {
     String detail="type="+error.getClass().getSimpleName();

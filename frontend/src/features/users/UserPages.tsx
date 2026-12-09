@@ -9,6 +9,7 @@ import {
   Empty,
   Input,
   InputNumber,
+  Modal,
   Row,
   Select,
   Space,
@@ -20,6 +21,7 @@ import {
 import { DeleteOutlined, ExclamationCircleOutlined, PlusOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import type { Role, User } from '../../shared/api/contracts'
+import { ApiError } from '../../shared/api/http'
 import { DailyTrend, RankedBars } from '../../shared/AnalyticsVisuals'
 import { ApiAlert, CenterSpin, PageHeader, useDocumentTitle } from '../../shared/ui'
 import { useSession } from '../auth/session'
@@ -116,6 +118,7 @@ export function UsersPage() {
   const { message, modal } = AntdApp.useApp()
   const { user: currentUser } = useSession()
   const [role, setRole] = useState<Role>('STUDENT')
+  const [searchDraft, setSearchDraft] = useState('')
   const [q, setQ] = useState('')
   const [active, setActive] = useState('')
   const [collegeFilter, setCollegeFilter] = useState('')
@@ -124,6 +127,22 @@ export function UsersPage() {
   const [page, setPage] = useState(1)
   const client = useQueryClient()
   const [form, setForm] = useState<{ user: User | null } | null>(null)
+  const [promotion, setPromotion] = useState<{
+    user: User
+    expectedCollegeCode: string
+  } | null>(null)
+  const canManageCollegeAdmins = currentUser?.role === 'ADMIN' && !currentUser.collegeCode
+  function showAccount(nextRole: Role, username: string) {
+    setForm(null)
+    setRole(nextRole)
+    setSearchDraft(username)
+    setQ(username)
+    setActive('')
+    setCollegeFilter('')
+    setGrade(null)
+    setGradeDraft(null)
+    setPage(1)
+  }
   const catalog = useQuery({
     queryKey: ['school-catalog'],
     queryFn: ({ signal }) => userApi.catalog(signal),
@@ -201,6 +220,41 @@ export function UsersPage() {
       onOk: () => action.mutateAsync({ kind, user }),
     })
   }
+  const makeCollegeAdmin = useMutation({
+    mutationFn: ({ user, expectedCollegeCode }: { user: User; expectedCollegeCode: string }) =>
+      userApi.makeCollegeAdmin(user.id, expectedCollegeCode),
+    onSuccess: (saved) => {
+      setPromotion(null)
+      void client.invalidateQueries({ queryKey: ['users'] })
+      void client.invalidateQueries({ queryKey: ['teacher-options'] })
+      void client.invalidateQueries({ queryKey: ['dashboard'] })
+      showAccount('ADMIN', saved.username)
+      void message.success(
+        `已将 ${saved.name}（${saved.username}）设为学院管理员，原密码及指导学生关系已保留。`,
+      )
+    },
+  })
+  const promotionNeedsRefresh =
+    makeCollegeAdmin.error instanceof ApiError &&
+    [
+      'ACCOUNT_CHANGED',
+      'TEACHER_REQUIRED',
+      'ACCOUNT_INACTIVE',
+      'COLLEGE_UNASSIGNED',
+      'USER_NOT_FOUND',
+    ].includes(makeCollegeAdmin.error.code)
+  function confirmCollegeAdmin(user: User) {
+    if (
+      !canManageCollegeAdmins ||
+      !user.active ||
+      !user.collegeCode ||
+      list.isFetching ||
+      list.error
+    )
+      return
+    makeCollegeAdmin.reset()
+    setPromotion({ user, expectedCollegeCode: user.collegeCode })
+  }
   const columns: ColumnsType<User> = [
     {
       title: role === 'STUDENT' ? '学号' : '工号',
@@ -235,16 +289,7 @@ export function UsersPage() {
             render: (value: string | null) => value || '未分配',
           },
         ]
-      : role === 'TEACHER'
-        ? [
-            {
-              title: '专业',
-              dataIndex: 'major',
-              key: 'major',
-              render: (value: string | null) => value || '—',
-            },
-          ]
-        : []),
+      : []),
     {
       title: '状态',
       dataIndex: 'active',
@@ -256,9 +301,9 @@ export function UsersPage() {
     {
       title: '操作',
       key: 'action',
-      width: 320,
+      width: role === 'TEACHER' && canManageCollegeAdmins ? 440 : 320,
       render: (_: unknown, user: User) => (
-        <Space>
+        <Space wrap>
           <Button
             type="link"
             size="small"
@@ -283,6 +328,17 @@ export function UsersPage() {
           >
             重置密码
           </Button>
+          {role === 'TEACHER' && canManageCollegeAdmins && (
+            <Button
+              type="link"
+              size="small"
+              disabled={!user.active || !user.collegeCode || list.isFetching || !!list.error}
+              onClick={() => confirmCollegeAdmin(user)}
+              aria-label={`将${user.name}设为学院管理员`}
+            >
+              设为学院管理员
+            </Button>
+          )}
           {user.id !== currentUser?.id && (
             <Button
               type="link"
@@ -348,6 +404,8 @@ export function UsersPage() {
           )}
           <Input.Search
             placeholder="按账号或姓名搜索"
+            value={searchDraft}
+            onChange={(event) => setSearchDraft(event.target.value)}
             allowClear
             enterButton="搜索"
             style={{ width: 360, maxWidth: '100%' }}
@@ -443,6 +501,7 @@ export function UsersPage() {
         <UserForm
           user={form.user}
           role={role}
+          onExistingTeacher={(username) => showAccount('TEACHER', username)}
           onClose={() => setForm(null)}
           onSaved={() => {
             setForm(null)
@@ -452,6 +511,53 @@ export function UsersPage() {
           }}
         />
       )}
+      <Modal
+        title="设为学院管理员"
+        open={promotion !== null}
+        okText="确认设置"
+        cancelText="取消"
+        confirmLoading={makeCollegeAdmin.isPending}
+        closable={!makeCollegeAdmin.isPending}
+        mask={{ closable: !makeCollegeAdmin.isPending }}
+        keyboard={!makeCollegeAdmin.isPending}
+        okButtonProps={{
+          'aria-label': '确认设置',
+          'aria-busy': makeCollegeAdmin.isPending,
+          disabled: makeCollegeAdmin.isPending || promotionNeedsRefresh,
+        }}
+        cancelButtonProps={{ disabled: makeCollegeAdmin.isPending }}
+        onCancel={() => setPromotion(null)}
+        onOk={() => {
+          if (promotion && !makeCollegeAdmin.isPending && !promotionNeedsRefresh)
+            makeCollegeAdmin.mutate(promotion)
+        }}
+      >
+        {promotion && (
+          <>
+            <p>
+              将 {promotion.user.name}（{promotion.user.username}）设为
+              {promotion.user.collegeName || promotion.expectedCollegeCode}
+              的学院管理员，可管理本学院账号。
+            </p>
+            <p>
+              保留原密码和指导学生关系，可继续使用“我的学生”；清空教师专业，原教师统计功能将不再可用。
+            </p>
+            <ApiAlert error={makeCollegeAdmin.error} />
+            {promotionNeedsRefresh && (
+              <Button
+                style={{ marginTop: 12 }}
+                onClick={() => {
+                  setPromotion(null)
+                  void client.invalidateQueries({ queryKey: ['users'] })
+                  void client.invalidateQueries({ queryKey: ['teacher-options'] })
+                }}
+              >
+                刷新账号并重新确认
+              </Button>
+            )}
+          </>
+        )}
+      </Modal>
     </>
   )
 }

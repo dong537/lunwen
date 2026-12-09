@@ -56,8 +56,8 @@ class MajorRenameIntegrationTest {
   @ComponentScan(basePackages = {"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.auth", "cn.luwneshacha.platform.common"},
       excludeFilters = @ComponentScan.Filter(type = FilterType.ANNOTATION,
           classes = {SpringBootConfiguration.class, TestConfiguration.class}))
-  @EntityScan({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission"})
-  @EnableJpaRepositories({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission"})
+  @EntityScan({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission", "cn.luwneshacha.platform.handbook"})
+  @EnableJpaRepositories({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission", "cn.luwneshacha.platform.handbook"})
   static class TestApplication {}
 
   @Autowired MockMvc mvc;

@@ -12,6 +12,7 @@ import cn.luwneshacha.platform.account.UserRepository;
 import cn.luwneshacha.platform.auth.CurrentUser;
 import cn.luwneshacha.platform.auth.PasswordHasher;
 import cn.luwneshacha.platform.common.ApiException;
+import cn.luwneshacha.platform.handbook.HandbookInspection;
 import cn.luwneshacha.platform.submission.Submission;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -59,9 +60,9 @@ class TeacherStatisticsIntegrationTest {
       "cn.luwneshacha.platform.common", "cn.luwneshacha.platform.teacher"},
       excludeFilters = @ComponentScan.Filter(type = FilterType.ANNOTATION,
           classes = {SpringBootConfiguration.class, TestConfiguration.class}))
-  @EntityScan(basePackageClasses = {User.class, Submission.class})
+  @EntityScan(basePackageClasses = {User.class, Submission.class, HandbookInspection.class})
   @EnableJpaRepositories({"cn.luwneshacha.platform.account", "cn.luwneshacha.platform.submission",
-      "cn.luwneshacha.platform.teacher"})
+      "cn.luwneshacha.platform.teacher", "cn.luwneshacha.platform.handbook"})
   static class TestApplication {}
 
   @Autowired MockMvc mvc;

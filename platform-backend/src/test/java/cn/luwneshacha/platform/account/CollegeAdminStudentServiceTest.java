@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import cn.luwneshacha.platform.auth.CurrentUser;
 import cn.luwneshacha.platform.auth.PasswordHasher;
 import cn.luwneshacha.platform.common.ApiException;
+import cn.luwneshacha.platform.handbook.HandbookInspectionRepository;
 import cn.luwneshacha.platform.submission.SubmissionRepository;
 import jakarta.validation.Validation;
 import java.util.List;
@@ -21,6 +22,7 @@ class CollegeAdminStudentServiceTest {
   private final MajorService majors = mock(MajorService.class);
   private final PasswordHasher passwords = mock(PasswordHasher.class);
   private final SubmissionRepository submissions = mock(SubmissionRepository.class);
+  private final HandbookInspectionRepository handbooks = mock(HandbookInspectionRepository.class);
   private final User school = user(1, Role.ADMIN, null);
   private final User college = user(42, Role.ADMIN, COLLEGE);
   private UserService service;
@@ -37,7 +39,7 @@ class CollegeAdminStudentServiceTest {
     });
     when(passwords.encode(anyString())).thenReturn("hash");
     service = new UserService(users, passwords, Validation.buildDefaultValidatorFactory().getValidator(),
-        new AdminScope(users), majors, submissions, mock(MajorAssignmentLock.class));
+        new AdminScope(users), majors, submissions, handbooks, mock(MajorAssignmentLock.class));
   }
 
   @Test void collegeAdminCreatesOwnStudentAndSchoolAdminCanAssignTheSameAccount() {
@@ -73,6 +75,42 @@ class CollegeAdminStudentServiceTest {
     assertEquals("DEACTIVATED", service.delete(actor(school), 42L).outcome());
     assertFalse(college.isActive());
     verify(users, never()).delete(college);
+  }
+
+  @Test void studentWithOnlyHandbookHistoryIsDeactivatedAndRetainsHistory() {
+    User student = user(57, Role.STUDENT, COLLEGE);
+    when(users.findByIdForUpdate(57L)).thenReturn(Optional.of(student));
+    when(handbooks.existsByStudentId(57L)).thenReturn(true);
+
+    var result = service.delete(actor(school), 57L);
+
+    assertEquals("DEACTIVATED", result.outcome());
+    assertFalse(student.isActive());
+    assertNotNull(result.user());
+    assertTrue(result.message().contains("手册"));
+    verify(users, never()).delete(student);
+    verify(handbooks, never()).delete(any());
+  }
+
+  @Test void studentWithOnlyThesisHistoryIsStillDeactivated() {
+    User student = user(57, Role.STUDENT, COLLEGE);
+    when(users.findByIdForUpdate(57L)).thenReturn(Optional.of(student));
+    when(submissions.existsByStudentId(57L)).thenReturn(true);
+
+    assertEquals("DEACTIVATED", service.delete(actor(school), 57L).outcome());
+    assertFalse(student.isActive());
+    verify(users, never()).delete(student);
+  }
+
+  @Test void studentWithoutThesisOrHandbookHistoryCanBePermanentlyDeleted() {
+    User student = user(57, Role.STUDENT, COLLEGE);
+    when(users.findByIdForUpdate(57L)).thenReturn(Optional.of(student));
+
+    var result = service.delete(actor(school), 57L);
+
+    assertEquals("DELETED", result.outcome());
+    assertNull(result.user());
+    verify(users).delete(student);
   }
 
   @Test void studentCreationRejectsCrossCollegeInactiveAndSchoolAdminSupervisors() {

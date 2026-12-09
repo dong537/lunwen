@@ -1,7 +1,8 @@
 import { useDeferredValue, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
-import { App as AntdApp, Form, Input, InputNumber, Modal, Select } from 'antd'
+import { App as AntdApp, Button, Form, Input, InputNumber, Modal, Select } from 'antd'
 import type { Role, User } from '../../shared/api/contracts'
+import { ApiError } from '../../shared/api/http'
 import { ApiAlert } from '../../shared/ui'
 import { useSession } from '../auth/session'
 import { userApi } from './api'
@@ -11,11 +12,13 @@ export function UserForm({
   role,
   onClose,
   onSaved,
+  onExistingTeacher,
 }: {
   user: User | null
   role: Role
   onClose: () => void
   onSaved: () => void
+  onExistingTeacher?: (username: string) => void
 }) {
   const { message } = AntdApp.useApp()
   const [form] = Form.useForm()
@@ -227,6 +230,15 @@ export function UserForm({
         <ApiAlert error={majors.error} retry={() => void majors.refetch()} />
         <ApiAlert error={teachers.error} retry={() => void teachers.refetch()} />
         <ApiAlert error={save.error} />
+        {!user &&
+          role === 'ADMIN' &&
+          save.error instanceof ApiError &&
+          save.error.code === 'TEACHER_ACCOUNT_EXISTS' &&
+          onExistingTeacher && (
+            <Button onClick={() => onExistingTeacher(save.variables!.username.trim())}>
+              查看已有教师
+            </Button>
+          )}
       </Form>
     </Modal>
   )

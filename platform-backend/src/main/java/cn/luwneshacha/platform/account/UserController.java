@@ -38,6 +38,10 @@ public class UserController {
   @PostMapping("/users/{id}/reset-password") public ApiResponse<UserView> reset(@AuthenticationPrincipal CurrentUser current, @PathVariable long id) {
     return ApiResponse.ok(users.resetPassword(current, id));
   }
+  @PostMapping("/users/{id}/college-admin") public ApiResponse<UserView> collegeAdmin(@AuthenticationPrincipal CurrentUser current,
+      @PathVariable long id, @Valid @RequestBody UserService.MakeCollegeAdmin request) {
+    return ApiResponse.ok(users.makeCollegeAdmin(current, id, request));
+  }
   @DeleteMapping("/users/{id}") public ApiResponse<UserService.DeleteResult> delete(@AuthenticationPrincipal CurrentUser current, @PathVariable long id) {
     return ApiResponse.ok(users.delete(current, id));
   }

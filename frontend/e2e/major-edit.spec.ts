@@ -107,6 +107,8 @@ async function installMajorFixture(page: Page, scoped = false, rejectFirst = fal
       }
     } else if (path === '/api/teacher/students/20/submissions') {
       data = { items: [], total: 0, page: 1, size: 10 }
+    } else if (path === '/api/teacher/students/20/handbook-inspections') {
+      data = { items: [], total: 0, page: 1, size: 20 }
     } else if (path === '/api/admin/majors/301' && request.method() === 'PATCH') {
       patches.push(request.postDataJSON())
       if (rejectFirst && patches.length === 1) {
@@ -264,7 +266,14 @@ test('专业同步改名成功后，已有师生账号与指导名单缓存重�
   await page.goto('/admin/users')
   await expect(page.getByRole('row', { name: /23000001/ })).toContainText('学前教育')
   await page.getByRole('tab', { name: '教师', exact: true }).click()
-  await expect(page.getByRole('row', { name: /teacher01/ })).toContainText('学前教育')
+  await page
+    .getByRole('row', { name: /teacher01/ })
+    .getByRole('button', { name: '编辑教师甲', exact: true })
+    .click()
+  const teacherDialog = page.getByRole('dialog', { name: '编辑教师账号', exact: true })
+  await expect(teacherDialog.getByTitle('学前教育', { exact: true })).toBeVisible()
+  await teacherDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(teacherDialog).toHaveCount(0)
   await page.getByRole('tab', { name: '学生', exact: true }).click()
   await page.getByRole('button', { name: /新建学生/ }).click()
   await expect
@@ -325,7 +334,13 @@ test('专业同步改名成功后，已有师生账号与指导名单缓存重�
   await page.getByRole('menuitem', { name: /账号管理$/ }).click()
   await expect(page.getByRole('row', { name: /23000001/ })).toContainText('学前教育学')
   await page.getByRole('tab', { name: '教师', exact: true }).click()
-  await expect(page.getByRole('row', { name: /teacher01/ })).toContainText('学前教育学')
+  await page
+    .getByRole('row', { name: /teacher01/ })
+    .getByRole('button', { name: '编辑教师甲', exact: true })
+    .click()
+  await expect(teacherDialog.getByTitle('学前教育学', { exact: true })).toBeVisible()
+  await teacherDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(teacherDialog).toHaveCount(0)
   await page.getByRole('tab', { name: '学生', exact: true }).click()
   await page.getByRole('button', { name: /新建学生/ }).click()
   await expect
