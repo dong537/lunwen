@@ -456,20 +456,16 @@ body {
 }
 
 @media (min-width: 521px) and (max-height: 740px) {
-  .login-shell {
-    transform: scale(0.9);
+  /* 高度不足时不再等比缩小：缩到 0.9 以下会把输入框字号压到 13px 可读下限之下，
+     改为放开一屏高度、允许纵向滚动，保证控件字号始终不小于 14px。 */
+  .login-page.login-scene {
+    height: auto;
+    min-height: 100dvh;
+    overflow-y: auto;
   }
-}
 
-@media (min-width: 521px) and (max-height: 680px) {
   .login-shell {
-    transform: scale(0.8);
-  }
-}
-
-@media (min-width: 521px) and (max-height: 620px) {
-  .login-shell {
-    transform: scale(0.7);
+    transform: none;
   }
 }
 
