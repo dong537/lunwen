@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
-import { Button, Pagination, Progress, Table, Upload, type UploadProps } from 'antd'
+import { Button, Pagination, Progress, Table, Tooltip, Upload, type UploadProps } from 'antd'
 import type { RcFile } from 'antd/es/upload'
 import type { ColumnsType } from 'antd/es/table'
 import type { Submission } from '../../shared/api/contracts'
-import { ApiError, download, openDownloadUrl } from '../../shared/api/http'
+import { ApiError } from '../../shared/api/http'
 import { ApiAlert, CenterSpin, useDocumentTitle } from '../../shared/ui'
 import { formatTime, validateFile } from '../../shared/files'
 import { submissionApi } from '../submissions/api'
@@ -89,19 +89,6 @@ export function MyPaperPage() {
     retry: false,
   })
   const direct = mode.data === 'direct'
-  const markedDownload = useMutation({
-    mutationFn: async (record: Submission) => {
-      if (direct) {
-        const ticket = await submissionApi.downloadUrl(record.id, 'marked')
-        openDownloadUrl(ticket.url)
-        return
-      }
-      await download(
-        `/submissions/${encodeURIComponent(record.id)}/files/marked`,
-        record.originalFilename.replace(/\.docx$/i, '.marked.docx'),
-      )
-    },
-  })
 
   useEffect(() => {
     mountedRef.current = true
@@ -204,37 +191,20 @@ export function MyPaperPage() {
 
   const columns: ColumnsType<Submission> = [
     {
-      title: '文件名',
-      dataIndex: 'originalFilename',
-      width: 128,
-      render: (value: string, record: Submission) => (
-        <div>
-          <div style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{value}</div>
-          <div>
-            <Link className="mp-view" to={`/submissions/${record.id}`}>
-              查看
-            </Link>
-          </div>
-          {record.status === 'SUCCESS' && record.canDownloadMarked && (
-            <Button
-              type="link"
-              size="small"
-              style={{ paddingInline: 0, height: 'auto', maxWidth: '100%', whiteSpace: 'normal' }}
-              loading={markedDownload.isPending && markedDownload.variables.id === record.id}
-              disabled={mode.isPending || markedDownload.isPending}
-              onClick={() => markedDownload.mutate(record)}
-            >
-              下载批注论文
-            </Button>
-          )}
-        </div>
-      ),
-    },
-    {
       title: '提交次数',
       dataIndex: 'submissionNumber',
       width: 104,
       render: (value: number) => <span className="mp-version">第 {value} 次</span>,
+    },
+    {
+      title: '文件名',
+      dataIndex: 'originalFilename',
+      ellipsis: { showTitle: false },
+      render: (value: string) => (
+        <Tooltip title={value} placement="topLeft" mouseEnterDelay={0.3}>
+          {value}
+        </Tooltip>
+      ),
     },
     {
       title: '提交时间',
@@ -247,6 +217,17 @@ export function MyPaperPage() {
       dataIndex: 'status',
       width: 148,
       render: (_: unknown, record: Submission) => <ProblemPill submission={record} />,
+    },
+    {
+      title: '操作',
+      key: 'action',
+      width: 64,
+      align: 'right',
+      render: (_: unknown, record: Submission) => (
+        <Link className="mp-view" to={`/submissions/${record.id}`}>
+          查看
+        </Link>
+      ),
     },
   ]
 
@@ -346,7 +327,6 @@ export function MyPaperPage() {
 
           {list.isPending && <CenterSpin tip="正在读取提交记录…" />}
           <ApiAlert error={list.error} retry={() => void list.refetch()} />
-          <ApiAlert error={markedDownload.error} />
 
           {list.data && (
             <>
@@ -357,7 +337,6 @@ export function MyPaperPage() {
                 dataSource={items}
                 pagination={false}
                 tableLayout="fixed"
-                scroll={{ x: 548 }}
                 locale={{ emptyText: '还没有提交记录。' }}
               />
               {total > 0 && (
