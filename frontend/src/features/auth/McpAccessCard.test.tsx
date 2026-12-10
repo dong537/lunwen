@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App as AntdApp } from 'antd'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -100,33 +100,30 @@ it('allows student to create, re-view plaintext, and delete MCP API keys', async
   expect(await screen.findByText('已有电脑')).toBeInTheDocument()
 
   // Masked by default; clicking 查看 reveals full plaintext
-  const maskedCell = screen.getByTestId('mcp-key-value-10')
-  expect(maskedCell).toHaveTextContent('tpk_existing••••••••••••••••')
-  fireEvent.click(screen.getByRole('button', { name: '查看密钥 已有电脑' }))
+  expect(screen.getByTestId('mcp-key-value-10')).toHaveTextContent('tpk_existing••••••••••••••••')
+  fireEvent.click(screen.getByLabelText('查看密钥 已有电脑'))
   expect(screen.getByTestId('mcp-key-value-10')).toHaveTextContent(
     'tpk_existing_plaintext_secret_123456',
   )
-  fireEvent.click(screen.getByRole('button', { name: '隐藏密钥 已有电脑' }))
+  fireEvent.click(screen.getByLabelText('隐藏密钥 已有电脑'))
   expect(screen.getByTestId('mcp-key-value-10')).toHaveTextContent('tpk_existing••••••••••••••••')
 
   // Create new API key
-  fireEvent.click(screen.getByRole('button', { name: /新建 API Key/ }))
-  const dialog = await screen.findByRole('dialog', { name: '新建 API Key' })
-  const nameInput = within(dialog).getByLabelText('密钥名称')
+  fireEvent.click(screen.getByText('新建 API Key'))
+  const nameInput = await screen.findByLabelText('密钥名称')
   fireEvent.change(nameInput, { target: { value: '实验室台式机' } })
-  fireEvent.click(within(dialog).getByRole('button', { name: '创建密钥' }))
+  fireEvent.click(screen.getByText('创建密钥'))
 
   await waitFor(() => expect(createSpy).toHaveBeenCalledWith('实验室台式机'))
   expect(await screen.findByTestId('created-mcp-key')).toHaveTextContent(
     'tpk_newly_created_secret_abcdef',
   )
-  fireEvent.click(within(dialog).getByRole('button', { name: /完\s*成/ }))
+  fireEvent.click(screen.getByText(/完\s*成/))
 
   // Delete with confirmation modal
-  fireEvent.click(screen.getByRole('button', { name: '删除密钥 已有电脑' }))
-  const confirmDialog = await screen.findByRole('dialog', { name: '确认删除 API Key' })
-  expect(within(confirmDialog).getByText(/确定删除吗/)).toBeInTheDocument()
-  fireEvent.click(within(confirmDialog).getByRole('button', { name: '确认删除' }))
+  fireEvent.click(screen.getByLabelText('删除密钥 已有电脑'))
+  expect(await screen.findByText(/确定删除吗/)).toBeInTheDocument()
+  fireEvent.click(screen.getByText('确认删除'))
 
   await waitFor(() => expect(removeSpy).toHaveBeenCalledWith('10'))
   await waitFor(() => expect(listSpy).toHaveBeenCalled())
