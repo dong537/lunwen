@@ -75,6 +75,14 @@ public class SubmissionService {
 
   public UploadTicket createUpload(CurrentUser current, String filename, long size) {
     requireDirect();
+    return createUploadTicket(current, filename, size);
+  }
+
+  public UploadTicket createMcpUpload(CurrentUser current, String filename, long size) {
+    return createUploadTicket(current, filename, size);
+  }
+
+  private UploadTicket createUploadTicket(CurrentUser current, String filename, long size) {
     User actor = actor(current); requireRole(actor, Role.STUDENT);
     if (size <= 0) throw bad("EMPTY_FILE", "请选择非空的 DOCX 文件");
     if (size > MAX_BYTES) throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE", "论文文件不能超过50MiB");
@@ -102,6 +110,14 @@ public class SubmissionService {
 
   public SubmissionView completeUpload(CurrentUser current, long id) {
     requireDirect();
+    return completeUploadTicket(current, id);
+  }
+
+  public SubmissionView completeMcpUpload(CurrentUser current, long id) {
+    return completeUploadTicket(current, id);
+  }
+
+  private SubmissionView completeUploadTicket(CurrentUser current, long id) {
     User actor=actor(current); requireRole(actor, Role.STUDENT);
     Submission item=owned(actor,id);
     if (item.getStatus()==SubmissionStatus.SUCCESS || item.getStatus()==SubmissionStatus.PROCESSING)
@@ -156,6 +172,14 @@ public class SubmissionService {
 
   public DownloadTicket prepareDownloadUrl(CurrentUser current, long id, String kind) {
     requireDirect();
+    return createDownloadTicket(current, id, kind);
+  }
+
+  public DownloadTicket prepareMcpDownloadUrl(CurrentUser current, long id, String kind) {
+    return createDownloadTicket(current, id, kind);
+  }
+
+  private DownloadTicket createDownloadTicket(CurrentUser current, long id, String kind) {
     User actor=actor(current);
     Submission item=authorized(actor,id);
     requireDownloadable(item,kind);

@@ -13,6 +13,7 @@ import {
 } from '@ant-design/icons'
 import { roleNames, useSession } from '../auth/session'
 import { PasswordModal } from '../auth/PasswordModal'
+import { McpAccessCard } from '../auth/McpAccessCard'
 
 function ProfileRow({
   icon,
@@ -150,6 +151,8 @@ export function StudentProfilePage() {
           修改密码
         </Button>
       </div>
+
+      <McpAccessCard />
 
       <PasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />
     </div>

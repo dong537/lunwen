@@ -23,6 +23,7 @@ import { homeFor, roleNames, useSession } from './session'
 import { authApi } from './api'
 import { PasswordModal } from './PasswordModal'
 import { StudentProfilePage } from '../student/StudentProfilePage'
+import { McpAccessCard } from './McpAccessCard'
 
 export function LoginPage() {
   const { user, loading, error, refresh, setUser } = useSession()
@@ -249,6 +250,7 @@ function StaffProfilePage() {
         </Descriptions>
       </Card>
       <PasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />
+      <McpAccessCard />
     </>
   )
 }

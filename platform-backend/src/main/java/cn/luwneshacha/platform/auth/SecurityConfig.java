@@ -4,6 +4,7 @@ import cn.luwneshacha.platform.account.UserRepository;
 import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -22,7 +23,7 @@ public class SecurityConfig {
   @Bean AuthenticationManager authenticationManager(AuthService auth) {
     return request -> SessionAuthentication.forUser(auth.login(request.getName(), (String) request.getCredentials()));
   }
-  @Bean SecurityFilterChain securityFilterChain(HttpSecurity http, UserRepository users, SecurityResponses responses,
+  @Bean @Order(2) SecurityFilterChain securityFilterChain(HttpSecurity http, UserRepository users, SecurityResponses responses,
       SecurityContextRepository contexts, CsrfTokenRepository csrf) throws Exception {
     return http.formLogin(AbstractHttpConfigurer::disable).httpBasic(AbstractHttpConfigurer::disable)
         .logout(AbstractHttpConfigurer::disable).requestCache(AbstractHttpConfigurer::disable)
@@ -37,6 +38,7 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.GET, "/api/auth/csrf", "/api/auth/colleges", "/api/health").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
             .requestMatchers("/api/auth/**").authenticated()
+            .requestMatchers("/api/mcp-keys", "/api/mcp-keys/**").hasAnyRole("STUDENT", "TEACHER", "ADMIN")
             .requestMatchers("/api/admin/**").hasRole("ADMIN")
             .requestMatchers("/api/teacher/students", "/api/teacher/students/**", "/api/teacher/majors")
                 .hasAnyRole("TEACHER", "ADMIN")

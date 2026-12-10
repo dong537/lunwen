@@ -6,6 +6,7 @@ import cn.luwneshacha.platform.common.ApiException;
 import cn.luwneshacha.platform.common.PageParameters;
 import cn.luwneshacha.platform.common.PageResponse;
 import cn.luwneshacha.platform.handbook.HandbookInspectionRepository;
+import cn.luwneshacha.platform.mcp.McpApiKeyRepository;
 import cn.luwneshacha.platform.submission.SubmissionRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.Validator;
@@ -14,6 +15,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
@@ -30,13 +33,29 @@ public class UserService {
   private final SubmissionRepository submissions;
   private final HandbookInspectionRepository handbooks;
   private final MajorAssignmentLock assignments;
+  private final McpApiKeyRepository mcpApiKeys;
+
   public UserService(UserRepository users, PasswordHasher passwords, Validator validator, AdminScope scope,
       MajorService majors, SubmissionRepository submissions, HandbookInspectionRepository handbooks,
       MajorAssignmentLock assignments) {
+    this(users, passwords, validator, scope, majors, submissions, handbooks, assignments, (McpApiKeyRepository) null);
+  }
+
+  @Autowired
+  public UserService(UserRepository users, PasswordHasher passwords, Validator validator, AdminScope scope,
+      MajorService majors, SubmissionRepository submissions, HandbookInspectionRepository handbooks,
+      MajorAssignmentLock assignments, ObjectProvider<McpApiKeyRepository> mcpApiKeys) {
+    this(users, passwords, validator, scope, majors, submissions, handbooks, assignments, mcpApiKeys.getIfAvailable());
+  }
+
+  public UserService(UserRepository users, PasswordHasher passwords, Validator validator, AdminScope scope,
+      MajorService majors, SubmissionRepository submissions, HandbookInspectionRepository handbooks,
+      MajorAssignmentLock assignments, McpApiKeyRepository mcpApiKeys) {
     this.users = users; this.passwords = passwords; this.validator = validator;
     this.scope = scope; this.majors = majors; this.submissions = submissions;
     this.handbooks = handbooks;
     this.assignments = assignments;
+    this.mcpApiKeys = mcpApiKeys;
   }
   @Transactional(readOnly = true)
   public UserView current(long id) { return view(required(id)); }
@@ -148,6 +167,7 @@ public class UserService {
     User user = managed(scope.actorForWrite(current), id);
     user.setActive(active);
     users.saveAndFlush(user);
+    if (!active) revokeMcpKeys(id);
     long assigned = SupervisionScope.isSupervisor(user) ? users.countByTeacherId(id) : 0;
     String message = !active && assigned > 0 ? "该教师名下还有 " + assigned + " 名学生，请及时重新分配" : null;
     return new ActiveResult(view(user), assigned, message);
@@ -157,7 +177,9 @@ public class UserService {
   public UserView resetPassword(CurrentUser current, long id) {
     User user = managed(scope.actorForWrite(current), id);
     user.changePassword(passwords.encode("123456"), user.getRole() != Role.STUDENT);
-    return view(users.saveAndFlush(user));
+    User saved = users.saveAndFlush(user);
+    revokeMcpKeys(id);
+    return view(saved);
   }
 
   @Transactional
@@ -190,11 +212,19 @@ public class UserService {
     if (referenced) {
       user.setActive(false);
       UserView view = view(users.saveAndFlush(user));
+      revokeMcpKeys(id);
       return new DeleteResult("DEACTIVATED", view, "账号存在关联的学生、论文或手册，已停用并保留历史记录");
     }
+    revokeMcpKeys(id);
     users.delete(user);
     users.flush();
     return new DeleteResult("DELETED", null, "账号已永久删除");
+  }
+
+  private void revokeMcpKeys(long userId) {
+    if (mcpApiKeys != null) {
+      mcpApiKeys.deleteByUserId(userId);
+    }
   }
 
   @Transactional(readOnly = true)

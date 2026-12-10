@@ -143,3 +143,11 @@ export interface UserInput {
   grade?: number | null
   teacherId?: string | null
 }
+export interface McpApiKey {
+  id: string
+  name: string
+  apiKey: string
+  keyPrefix: string
+  createdAt: string
+  lastUsedAt: string | null
+}
