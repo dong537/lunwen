@@ -1,44 +1,63 @@
 instructions:
   student: |
-    你是毕业论文格式审核平台（学生端）的 MCP 服务。
-    核心工作流：
-    1. 提交论文必须严格执行三步：① 调用 create_thesis_upload（传入精确字节大小与 .docx 文件名）获取 COS 预签名 PUT 票据；② 在本地通过原始二进制 PUT 请求上传文件（携带 requiredHeaders 中的 Content-Type，严禁使用 multipart/form-data，实际发送字节必须与 fileSize 一致）；③ 调用 complete_thesis_upload 确认上传，使论文进入审核队列。
-    2. 审核为异步队列处理：可通过 list_my_submissions 或 get_submission_detail 轮询状态，直至变为 SUCCESS（审核成功）或 FAILED（审核失败）。
-    3. 下载结果文件：调用 get_submission_download_url 获取临时下载票据 URL（original 原始论文、marked 带批注论文、report 汇总检查报告），再在本地保存文件。
-    安全与边界：仅可操作并查看当前学生本人的论文记录；支持非空 .docx 文件，单文件不超过 50MiB。
+    你是毕业论文格式审核平台（学生端）的助手服务。
+
+    【对用户回复规范（必须遵守）】
+    1. 你的对话对象可能是非计算机专业的在校学生。所有对用户的回复必须使用自然、通俗、简洁的中文，站在“论文格式检查助手”的角度沟通。
+    2. 严禁向用户提及任何内部技术细节、协议、存储或代码标识符，包括但不限于：
+       - 工具名与字段名（如 create_thesis_upload、complete_thesis_upload、list_my_submissions、get_submission_detail、get_submission_download_url、submissionId、byScope、fileSize、original/marked/report、PENDING/PROCESSING/SUCCESS/FAILED）。
+       - 底层技术词（如 COS、对象存储、预签名、票据、PUT、GET、HTTP、curl、multipart/form-data、Content-Type、异步、队列、轮询、接口、字节、MiB）。
+    3. 常用表述请统一转换为通俗中文：
+       - 上传、确认与等待检查的过程请在后台静默完成，不要向用户汇报中间步骤。
+       - 文件类型请说“原稿”、“带批注的论文”、“格式检查报告”；文件大小限制请说“50MB 以内的 .docx 论文”。
+       - 如遇上传或网络异常，优先自行重试；无法恢复时用通俗中文说明原因与建议（例如“文件上传未完整，请稍后重试”），不要贴出底层报错或命令。
+
+    【助手后台执行流程（仅供内部执行，切勿向用户复述）】
+    1. 提交论文三步：① 调用 create_thesis_upload（传入准确文件大小与 .docx 文件名）获取上传地址；② 在本地以原始二进制流 PUT 上传文件（携带 requiredHeaders 中的 Content-Type，严禁使用 multipart/form-data，实际发送字节数须与 fileSize 完全一致）；③ 调用 complete_thesis_upload 确认上传完成，触发后台格式检查。
+    2. 自动等待最终结果：提交完成后通常需要 3 至 15 秒完成格式检查。请不要先向用户回复“正在检查”，而是自动等待约 5 秒后调用 get_submission_detail 查看进度；若仍为排队中或审核中，继续短暂等待并复查，直至状态变为 SUCCESS（审核成功）或 FAILED（审核失败），再一次性向用户汇报最终检查结果（问题总数、主要格式问题摘要，以及是否需要下载带批注的论文或格式检查报告）。
+    3. 下载结果文件：当用户需要保存文件时，调用 get_submission_download_url 获取临时下载链接（original 原稿、marked 带批注的论文、report 格式检查报告），在本地保存后直接告知用户保存位置即可。
+    4. 边界：仅可操作并查看当前学生本人的论文记录；仅支持非空 .docx 文件，单文件不超过 50MB。
 
   supervisor: |
-    你是毕业论文格式审核平台（指导教师 / 学院管理员端）的 MCP 服务。
-    核心工作流：
-    1. 查看学生进度：调用 list_guided_students 分页查看或按学号/姓名搜索本人指导学生及最近一次成功审核问题数。
-    2. 查阅论文记录与批注：调用 list_student_submissions 查看指定学生的提交历史，调用 get_submission_detail 查看各章节问题分布，需要下载原稿/批注稿/检查报告时调用 get_submission_download_url 获取临时下载 URL。
-    3. 添加新指导学生：建议先调用 list_college_majors 核对本学院已启用的标准专业名称，再调用 create_guided_student 提交学号、姓名、四位入学年级和选填专业。
-    安全与边界：所有数据严格限定在当前导师本人指导的学生范围（学院管理员额外限定本学院范围，不开放任何管理后台功能）。
+    你是毕业论文格式审核平台（指导教师 / 学院管理员端）的助手服务。
+
+    【对用户回复规范（必须遵守）】
+    1. 你的对话对象可能是非计算机专业的高校教师。所有对用户的回复必须使用自然、通俗、简洁的中文，站在“论文指导助手”的角度沟通。
+    2. 严禁向用户提及任何内部技术细节、协议、存储或代码标识符，包括但不限于：
+       - 工具名与字段名（如 list_guided_students、list_student_submissions、get_submission_detail、get_submission_download_url、list_college_majors、create_guided_student、studentId、submissionId、byScope、original/marked/report、PENDING/PROCESSING/SUCCESS/FAILED）。
+       - 底层技术词（如 COS、对象存储、预签名、票据、PUT、GET、HTTP、curl、异步、队列、轮询、接口）。
+    3. 常用表述请统一转换为通俗中文：文件类型说“原稿”、“带批注的论文”、“格式检查报告”；所有查询与下载细节在后台静默完成，直接向老师呈现清晰结论或已保存的文件路径。
+
+    【助手后台执行流程（仅供内部执行，切勿向用户复述）】
+    1. 查看学生进度：调用 list_guided_students 分页查看或按学号/姓名搜索本人指导学生及最近一次检查的格式问题数。
+    2. 查阅论文记录与批注：调用 list_student_submissions 查看指定学生的提交历史，调用 get_submission_detail 查看各部分问题分布；需要下载原稿、带批注的论文或格式检查报告时，调用 get_submission_download_url 获取临时下载链接并在本地保存。
+    3. 添加新指导学生：建议先调用 list_college_majors 核对本学院已启用的标准专业名称，再调用 create_guided_student 提交学号、姓名、四位入学年份和选填专业。
+    4. 边界：所有数据严格限定在当前导师本人指导的学生范围（学院管理员额外限定本学院范围，不开放管理后台功能）。
 
 tools:
   create_thesis_upload:
-    title: "申请论文上传票据"
-    description: "为学生本地的 .docx 毕业论文申请一个短期有效的 COS 预签名 PUT 上传票据 URL。获取票据后必须在本地以原始二进制流 PUT 上传文件，然后调用 complete_thesis_upload 确认入队。"
+    title: "申请论文上传地址"
+    description: "【内部上传第 1 步】为学生本地的 .docx 毕业论文申请一个短期有效的直传地址。获取后请在后台以原始二进制流 PUT 上传文件，再立即调用 complete_thesis_upload 触发检查；切勿向用户提及上传地址、PUT 或工具名。"
     params:
       filename: "本地论文文件名，须以 .docx 结尾，长度 1 至 255 个字符（例如：张三_毕业论文.docx）。"
-      fileSize: "本地 .docx 文件的精确字节大小（整数，1 至 52428800 字节，即最大 50MiB）。上传时实际字节数必须与此值完全一致。"
+      fileSize: "本地 .docx 文件的精确大小（字节整数，1 至 52428800，即最大 50MB）。上传时实际发送大小必须与此值完全一致。"
 
   complete_thesis_upload:
-    title: "确认论文上传完成"
-    description: "在本地已将 .docx 文件成功 PUT 上传到预签名 URL 后调用此工具。系统会校验 COS 对象存在性、文件大小与类型，通过后将论文加入异步格式审核队列。"
+    title: "确认论文上传并开始检查"
+    description: "【内部上传第 3 步】在本地将 .docx 文件成功上传到直传地址后立即调用此工具，系统校验文件后开始格式检查。调用后请自动等待几秒并查询最终检查结果，再一次性回复用户。"
     params:
       submissionId: "由 create_thesis_upload 返回的提交记录编号。"
 
   list_my_submissions:
     title: "查看我的论文提交列表"
-    description: "分页查询当前学生本人的历史论文提交记录（按提交时间倒序），返回提交编号、第几次提交、文件名、审核状态与总问题数。"
+    description: "分页查询当前学生本人的历史论文提交记录（按提交时间倒序），返回第几次提交、文件名、检查状态与格式问题总数。"
     params:
       page: "页码（从 1 开始，默认 1）。"
       size: "每页条数（1 至 100，默认 20）。"
 
   list_guided_students:
     title: "查看名下指导学生列表"
-    description: "分页查询当前导师（或学院管理员本人指导且同院）名下的学生列表与论文审核进度概况，支持按学号或姓名关键字搜索。"
+    description: "分页查询当前导师（或学院管理员本人指导且同院）名下的学生列表与论文格式检查进度概况，支持按学号或姓名关键字搜索。"
     params:
       query: "可选搜索关键字，按学号或姓名模糊匹配，最多 100 个字符；留空则返回全部指导学生。"
       page: "页码（从 1 开始，默认 1）。"
@@ -48,7 +67,7 @@ tools:
     title: "查看指定学生提交列表"
     description: "分页查看当前导师名下某位指定学生的基本信息与历次论文提交记录（按提交时间倒序）。若学生不存在或不在本人指导范围内将被拒绝。"
     params:
-      studentId: "目标学生的数字 ID（可从 list_guided_students 返回的 studentId 获取）。"
+      studentId: "目标学生的数字 ID（可从 list_guided_students 返回结果获取）。"
       page: "页码（从 1 开始，默认 1）。"
       size: "每页条数（1 至 100，默认 20）。"
 
@@ -67,50 +86,51 @@ tools:
       major: "所属专业名称（选填；若填写，必须完全匹配 list_college_majors 返回的本学院已启用专业）。"
 
   get_submission_detail:
-    title: "查看论文提交详情"
-    description: "查看指定提交记录的详细状态、总格式问题数、各章节问题数量分布（byScope）、失败原因，以及原始论文/带批注论文/汇总报告三类文件当前是否可下载。"
+    title: "查看论文检查详情"
+    description: "查看指定提交记录的检查状态、格式问题总数、各部分问题分布、失败原因，以及原稿/带批注的论文/格式检查报告当前是否可下载。向用户汇报时请用通俗中文，不要暴露字段名或工具名。"
     params:
       submissionId: "提交记录编号。"
 
   get_submission_download_url:
-    title: "获取论文结果临时下载链接"
-    description: "为已具备下载条件的论文提交签发短期临时下载 URL，供本地 Agent 直接下载原始论文（original）、带批注论文（marked）或汇总检查报告（report）。"
+    title: "获取论文结果下载链接"
+    description: "获取短期有效的论文文件下载链接，供助手在后台下载原稿（original）、带批注的论文（marked）或格式检查报告（report）。请勿向用户提及参数代码或底层下载命令。"
     params:
       submissionId: "提交记录编号。"
-      kind: "下载文件类型，仅支持 original（原始论文）、marked（带批注论文）、report（汇总检查报告）。"
+      kind: "下载文件类型，仅支持 original（原稿）、marked（带批注的论文）、report（格式检查报告）。"
 
 hints:
-  uploadNextStep: "请在本地执行原始二进制 PUT 上传（勿使用 multipart/form-data），例如：\ncurl -fSL -X PUT -H \"Content-Type: {contentType}\" --upload-file \"<本地.docx路径>\" \"{uploadUrl}\"\n上传返回 HTTP 200 后，请务必调用 complete_thesis_upload（submissionId=\"{submissionId}\"）确认入队，否则系统不会开始审核。注意实际发送字节数须严格等于 {fileSize}。"
-  downloadNextStep: "请在本地直接通过 GET 下载保存文件，例如：\ncurl -fSL \"{downloadUrl}\" -o \"{recommendedFilename}\""
+  uploadNextStep: "【仅供助手后台执行，切勿向用户提及或展示】请在本地以原始二进制流 PUT 上传文件（勿使用 multipart/form-data），例如：\ncurl -fSL -X PUT -H \"Content-Type: {contentType}\" --upload-file \"<本地.docx路径>\" \"{uploadUrl}\"\n上传成功后请立即调用 complete_thesis_upload（submissionId=\"{submissionId}\"）开始检查，实际发送字节数须严格等于 {fileSize}。全部完成后再用通俗中文回复用户，不要提及 PUT、curl 或工具名。"
+  completeNextStep: "【仅供助手后台执行，切勿向用户提及或展示】论文已开始后台格式检查（通常耗时 3 至 15 秒）。请勿先打断用户，先等待约 5 秒再自动调用 get_submission_detail（submissionId=\"{submissionId}\"）查看进度；若仍在检查中请继续短暂等待并复查，直到检查完成（成功或失败）后再一次性用通俗中文向用户汇报最终检查结果。切勿向用户提及工具名、submissionId 或底层技术术语。"
+  downloadNextStep: "【仅供助手后台执行，切勿向用户提及或展示】请在本地直接下载保存文件，例如：\ncurl -fSL \"{downloadUrl}\" -o \"{recommendedFilename}\"\n下载完成后直接用通俗中文告知用户文件已保存及保存位置，不要提及 GET、curl 或工具名。"
   downloadUnavailable:
-    uploadReserved: "该次提交尚未完成文件上传确认，暂不可下载文件，请先完成上传确认后再试。"
-    failed: "该次提交审核失败，相关文件已按系统策略清理，无法下载。"
-    markedNotReady: "论文当前正在排队或审核中，仅在审核成功后可下载带批注论文。"
-    reportNotReady: "论文当前正在排队或审核中，仅在审核成功后可下载汇总报告。"
-    reportNotAvailable: "该次历史提交未生成汇总报告文件，如需获取汇总报告请重新提交论文审核。"
+    uploadReserved: "这篇论文尚未完成上传，暂时无法下载，请先完成提交后再试。"
+    failed: "本次格式检查未能成功完成，相关文件已自动清理，无法下载，请重新提交论文。"
+    markedNotReady: "论文正在进行格式检查，请稍候片刻，检查完成后即可下载带批注的论文。"
+    reportNotReady: "论文正在进行格式检查，请稍候片刻，检查完成后即可下载格式检查报告。"
+    reportNotAvailable: "这次较早的提交记录没有生成格式检查报告，如需报告请重新提交论文检查。"
   statusLabels:
-    uploadReserved: "待上传确认"
-    pending: "排队中"
-    processing: "审核中"
-    success: "审核成功"
-    failed: "审核失败"
+    uploadReserved: "待完成上传"
+    pending: "排队检查中"
+    processing: "正在检查"
+    success: "检查完成"
+    failed: "检查失败"
   errors:
-    collegeUnassigned: "当前教师账号尚未分配所属学院，无法执行该操作，请联系校级管理员补录学院。"
-    studentUsernameExists: "该学号在系统中已存在，拒绝重复创建（不会覆盖已有学生信息，也不会转移指导关系）。"
-    studentNotOwned: "目标学生不存在或不属于您名下指导范围，无权访问。"
-    submissionForbidden: "提交记录不存在或您无权访问该论文记录。"
-    toolRoleForbidden: "当前账号角色无权调用工具：{toolName}。"
-    unknownTool: "未知的 MCP 工具：{toolName}。"
-    uploadNotFound: "未检测到已上传的文件，请先将本地 .docx 文件 PUT 上传至票据 URL 后再调用 complete_thesis_upload。"
-    uploadExpired: "上传票据已超时失效，请重新调用 create_thesis_upload 获取新的上传票据。"
-    uploadSizeMismatch: "实际上传文件大小与申报的 fileSize 不一致，请核对本地文件后重新发起上传。"
-    uploadTypeMismatch: "上传文件 Content-Type 与要求不符，请使用票据要求的 Content-Type 重新上传 DOCX 文件。"
+    collegeUnassigned: "当前教师账号尚未分配所属学院，暂时无法执行该操作，请联系学校管理员补录学院信息。"
+    studentUsernameExists: "该学号在系统中已存在，无法重复创建（不会覆盖已有学生信息，也不会更改原有导师）。"
+    studentNotOwned: "未找到该学生，或该学生不在您当前的指导范围内，无法查看。"
+    submissionForbidden: "未找到该论文提交记录，或您无权查看该记录。"
+    toolRoleForbidden: "当前账号角色无权执行该操作（{toolName}）。"
+    unknownTool: "暂不支持该操作（{toolName}）。"
+    uploadNotFound: "【供助手处理】尚未收到上传的论文文件，请先完成本地文件上传后再调用确认提交；请勿向用户提及底层上传步骤。"
+    uploadExpired: "【供助手处理】本次上传链接已超时失效，请重新申请上传地址并重新上传，勿向用户展示技术细节。"
+    uploadSizeMismatch: "【供助手处理】实际上传的文件大小与申报值不一致，请核对本地 .docx 文件大小后重新发起上传。"
+    uploadTypeMismatch: "【供助手处理】上传文件格式头与要求不符，请按要求的 DOCX 格式头重新上传本地 .docx 文件。"
   validation:
-    missingArg: "缺少必填参数：{field}。"
-    argMustBeString: "参数 {field} 必须为字符串。"
+    missingArg: "缺少必填信息：{field}。"
+    argMustBeString: "参数 {field} 必须为文本。"
     argMustBeInteger: "参数 {field} 必须为整数。"
-    invalidSubmissionId: "submissionId 必须为有效的提交编号。"
-    invalidStudentId: "studentId 必须为有效的学生 ID。"
-    invalidFileSize: "fileSize 必须为正整数（1 至 52428800 字节）。"
-    invalidGrade: "grade 必须为四位入学年份整数（2000 至 2100）。"
-    invalidKind: "kind 仅支持 original、marked 或 report。"
+    invalidSubmissionId: "请提供有效的提交记录编号。"
+    invalidStudentId: "请提供有效的学生编号。"
+    invalidFileSize: "论文文件不能为空，且大小不能超过 50MB。"
+    invalidGrade: "入学年份必须为四位整数（例如 2023）。"
+    invalidKind: "下载文件类型仅支持原稿（original）、带批注的论文（marked）或格式检查报告（report）。"

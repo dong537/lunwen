@@ -152,6 +152,7 @@ public class McpToolService implements McpToolRegistry {
     out.put("statusLabel", statusLabel(view));
     out.put("uploadReserved", view.uploadReserved());
     out.put("createdAt", view.createdAt());
+    out.put("nextStepHint", prompts.completeNextStep(view.id()));
     return out;
   }
 

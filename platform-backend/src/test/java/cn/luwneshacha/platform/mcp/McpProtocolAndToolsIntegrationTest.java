@@ -311,7 +311,7 @@ class McpProtocolAndToolsIntegrationTest {
     // Cross-role tool invocation rejected cleanly with isError=true
     JsonNode crossRole = callTool(studentKey, "list_guided_students", Map.of());
     assertTrue(crossRole.get("isError").asBoolean());
-    assertTrue(crossRole.get("content").get(0).get("text").asText().contains("无权调用工具"));
+    assertTrue(crossRole.get("content").get(0).get("text").asText().contains("无权执行该操作"));
 
     JsonNode teacherCreateUpload = callTool(teacherKey, "create_thesis_upload",
         Map.of("filename", "test.docx", "fileSize", 1024));
@@ -344,7 +344,7 @@ class McpProtocolAndToolsIntegrationTest {
     // Completing before actual upload -> clear Chinese error
     JsonNode missingUpload = callTool(studentKey, "complete_thesis_upload", Map.of("submissionId", submissionId));
     assertTrue(missingUpload.get("isError").asBoolean());
-    assertTrue(missingUpload.get("content").get(0).get("text").asText().contains("未检测到已上传的文件"));
+    assertTrue(missingUpload.get("content").get(0).get("text").asText().contains("尚未收到上传的论文文件"));
 
     // Wrong file size -> error & failure cleanup
     Submission reserved = submissions.findById(Long.parseLong(submissionId)).orElseThrow();
@@ -366,14 +366,15 @@ class McpProtocolAndToolsIntegrationTest {
     JsonNode downloadWhileReserved = callTool(studentKey, "get_submission_download_url",
         Map.of("submissionId", sub2Id, "kind", "original"));
     assertTrue(downloadWhileReserved.get("isError").asBoolean());
-    assertTrue(downloadWhileReserved.get("content").get(0).get("text").asText().contains("尚未完成文件上传确认"));
+    assertTrue(downloadWhileReserved.get("content").get(0).get("text").asText().contains("尚未完成上传"));
 
     // Upload matching object to storage and complete
     storage.put(sub2.getStorageDir() + "/original.docx", new ByteArrayInputStream(docxBytes), docxBytes.length, SubmissionService.DOCX);
     JsonNode completed = callTool(studentKey, "complete_thesis_upload", Map.of("submissionId", sub2Id));
     assertFalse(completed.get("isError").asBoolean());
     assertEquals("PENDING", completed.get("structuredContent").get("status").asText());
-    assertEquals("排队中", completed.get("structuredContent").get("statusLabel").asText());
+    assertEquals("排队检查中", completed.get("structuredContent").get("statusLabel").asText());
+    assertTrue(completed.get("structuredContent").get("nextStepHint").asText().contains(sub2Id));
 
     // While PENDING, original is downloadable while marked/report return specific Chinese reasons
     JsonNode origDl = callTool(studentKey, "get_submission_download_url",
@@ -384,7 +385,7 @@ class McpProtocolAndToolsIntegrationTest {
     JsonNode markedPending = callTool(studentKey, "get_submission_download_url",
         Map.of("submissionId", sub2Id, "kind", "marked"));
     assertTrue(markedPending.get("isError").asBoolean());
-    assertTrue(markedPending.get("content").get(0).get("text").asText().contains("带批注论文"));
+    assertTrue(markedPending.get("content").get(0).get("text").asText().contains("带批注的论文"));
 
     // Cross-student B cannot inspect or download studentA's submission
     assertTrue(callTool(studentBKey, "get_submission_detail", Map.of("submissionId", sub2Id)).get("isError").asBoolean());

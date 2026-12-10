@@ -30,6 +30,7 @@ public final class McpPrompts {
   private final String supervisorInstruction;
   private final Map<String, ToolPrompt> tools;
   private final String uploadNextStepTemplate;
+  private final String completeNextStepTemplate;
   private final String downloadNextStepTemplate;
   private final DownloadUnavailable downloadUnavailable;
   private final StatusLabels statusLabels;
@@ -114,6 +115,7 @@ public final class McpPrompts {
 
     Map<String, Object> hints = requiredMap(root, "hints");
     this.uploadNextStepTemplate = requiredText(hints, "uploadNextStep");
+    this.completeNextStepTemplate = requiredText(hints, "completeNextStep");
     this.downloadNextStepTemplate = requiredText(hints, "downloadNextStep");
 
     Map<String, Object> unavailable = requiredMap(hints, "downloadUnavailable");
@@ -176,6 +178,10 @@ public final class McpPrompts {
         .replace("{uploadUrl}", uploadUrl)
         .replace("{submissionId}", submissionId)
         .replace("{fileSize}", Long.toString(fileSize));
+  }
+
+  public String completeNextStep(String submissionId) {
+    return completeNextStepTemplate.replace("{submissionId}", submissionId);
   }
 
   public String downloadNextStep(String downloadUrl, String recommendedFilename) {

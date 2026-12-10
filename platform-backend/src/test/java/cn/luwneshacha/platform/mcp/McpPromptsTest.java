@@ -32,9 +32,23 @@ class McpPromptsTest {
     assertTrue(uploadHint.contains("42"));
     assertTrue(uploadHint.contains("1234"));
 
+    String completeHint = prompts.completeNextStep("42");
+    assertTrue(completeHint.contains("42"));
+    assertTrue(completeHint.contains("一次性"));
+
     String downloadHint = prompts.downloadNextStep("https://example.test/get", "paper.marked.docx");
     assertTrue(downloadHint.contains("https://example.test/get"));
     assertTrue(downloadHint.contains("paper.marked.docx"));
+
+    assertTrue(prompts.studentInstruction().contains("对用户回复规范"));
+    assertTrue(prompts.studentInstruction().contains("一次性向用户汇报最终检查结果"));
+    assertTrue(prompts.supervisorInstruction().contains("对用户回复规范"));
+    for (McpPrompts.ToolPrompt prompt : prompts.allTools().values()) {
+      assertFalse(prompt.description().contains("COS"), prompt.title());
+      assertFalse(prompt.description().contains("异步"), prompt.title());
+      assertFalse(prompt.description().contains("队列"), prompt.title());
+      assertFalse(prompt.description().contains("票据"), prompt.title());
+    }
 
     assertFalse(prompts.downloadUnavailable().uploadReserved().isBlank());
     assertFalse(prompts.downloadUnavailable().failed().isBlank());
