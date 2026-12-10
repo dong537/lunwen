@@ -607,12 +607,12 @@
   justify-content: center;
   text-align: center;
   gap: calc(var(--fh) * 0.036);
-  width: min(calc(var(--fh) * 1.714), 10vw);
+  width: clamp(8rem, 10vw, 12rem);
   padding: 0 calc(var(--fh) * 0.048);
 }
 
 .mp-flow-lead strong {
-  font-size: min(calc(var(--fh) * 0.152), 0.86vw);
+  font-size: clamp(0.875rem, 0.86vw, 1rem);
   font-weight: 600;
   color: #1b3358;
   letter-spacing: 0.6px;
@@ -620,8 +620,8 @@
 }
 
 .mp-flow-lead span {
-  font-size: min(calc(var(--fh) * 0.123), 0.7vw);
-  color: #93a3bb;
+  font-size: clamp(0.75rem, 0.7vw, 0.875rem);
+  color: #596d8a;
   white-space: nowrap;
 }
 
@@ -679,10 +679,10 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: min(calc(var(--fh) * 0.38), 2vw);
-  height: min(calc(var(--fh) * 0.38), 2vw);
+  width: clamp(1.75rem, 2vw, 2.5rem);
+  height: clamp(1.75rem, 2vw, 2.5rem);
   border-radius: 50%;
-  font-size: min(calc(var(--fh) * 0.19), 1vw);
+  font-size: clamp(1rem, 1vw, 1.25rem);
 }
 
 .mp-step.is-upload .mp-step-icon {
@@ -713,7 +713,7 @@
 }
 
 .mp-step-text b {
-  font-size: min(calc(var(--fh) * 0.161), 0.86vw);
+  font-size: clamp(0.875rem, 0.86vw, 1rem);
   font-weight: 600;
   color: #16233c;
   letter-spacing: 0.2px;
@@ -722,8 +722,8 @@
 
 .mp-step-text i {
   font-style: normal;
-  font-size: min(calc(var(--fh) * 0.131), 0.7vw);
-  color: #7f8fa8;
+  font-size: clamp(0.75rem, 0.7vw, 0.875rem);
+  color: #596d8a;
   white-space: nowrap;
 }
 
@@ -732,6 +732,9 @@
   align-self: flex-end;
   height: calc(var(--fh) + 14px);
   width: auto;
+  max-width: 20%;
+  object-fit: contain;
+  object-position: bottom;
   margin: 0 -18px 0 clamp(16px, 1.8vw, 34px);
   pointer-events: none;
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 13%);
@@ -755,7 +758,9 @@
     height: auto;
     min-height: 0;
   }
+}
 
+@media (max-width: 1360px) {
   .mp-flow {
     height: auto;
     flex-direction: column;
@@ -765,16 +770,31 @@
   }
 
   .mp-flow-lead {
+    width: auto;
+    align-items: flex-start;
+    text-align: left;
     padding-right: 0;
     border-right: 0;
   }
 
   .mp-flow-steps {
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    gap: 12px 18px;
-    max-width: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    width: 100%;
+    gap: 12px;
     padding-left: 0;
+  }
+
+  .mp-flow-steps::before {
+    display: none;
+  }
+
+  .mp-step {
+    height: auto;
+    min-height: 3.75rem;
+    justify-content: flex-start;
+    gap: 0.625rem;
+    padding: 0.5rem 0.75rem;
   }
 
   .mp-flow-art {
