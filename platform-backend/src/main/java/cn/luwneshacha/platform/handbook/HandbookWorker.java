@@ -28,27 +28,34 @@ public class HandbookWorker {
   private final HandbookInspectionRepository repository;
   private final ObjectStorage storage;
   private final HandbookInspector inspector;
+  private final HandbookMarkedDocument markedDocument;
   private final Path temporaryRoot;
   private final Duration inspectionBudget;
   private final ExecutorService parser;
 
   @Autowired
   public HandbookWorker(HandbookTasks tasks,HandbookInspectionRepository repository,
-      ObjectStorage storage,HandbookInspector inspector) {
-    this(tasks,repository,storage,inspector,Path.of(System.getProperty("java.io.tmpdir")));
+      ObjectStorage storage,HandbookInspector inspector,HandbookMarkedDocument markedDocument) {
+    this(tasks,repository,storage,inspector,Path.of(System.getProperty("java.io.tmpdir")),INSPECTION_BUDGET,markedDocument);
   }
 
   HandbookWorker(HandbookTasks tasks,HandbookInspectionRepository repository,
       ObjectStorage storage,HandbookInspector inspector,Path temporaryRoot) {
-    this(tasks,repository,storage,inspector,temporaryRoot,INSPECTION_BUDGET);
+    this(tasks,repository,storage,inspector,temporaryRoot,INSPECTION_BUDGET,new HandbookMarkedDocument());
   }
 
   HandbookWorker(HandbookTasks tasks,HandbookInspectionRepository repository,
       ObjectStorage storage,HandbookInspector inspector,Path temporaryRoot,Duration inspectionBudget) {
+    this(tasks,repository,storage,inspector,temporaryRoot,inspectionBudget,new HandbookMarkedDocument());
+  }
+
+  private HandbookWorker(HandbookTasks tasks,HandbookInspectionRepository repository,
+      ObjectStorage storage,HandbookInspector inspector,Path temporaryRoot,Duration inspectionBudget,
+      HandbookMarkedDocument markedDocument) {
     if(inspectionBudget==null || inspectionBudget.isZero() || inspectionBudget.isNegative()
         || inspectionBudget.compareTo(INSPECTION_BUDGET)>0)
       throw new IllegalArgumentException("handbook parsing budget must be within two minutes");
-    this.tasks=tasks;this.repository=repository;this.storage=storage;this.inspector=inspector;
+    this.tasks=tasks;this.repository=repository;this.storage=storage;this.inspector=inspector;this.markedDocument=markedDocument;
     this.temporaryRoot=temporaryRoot;this.inspectionBudget=inspectionBudget;
     // No queue: an uncooperative timed-out parser must not accumulate threads or waiting documents.
     parser=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new SynchronousQueue<>(),
@@ -68,6 +75,8 @@ public class HandbookWorker {
 
   public void process(HandbookTasks.Claim claim) {
     Path directory=null;
+    boolean markedUploadMayExist=false;
+    boolean preserveMarkedArtifact=false;
     try {
       if(Thread.currentThread().isInterrupted())
         throw new CancellationException("handbook processing interrupted");
@@ -87,7 +96,21 @@ public class HandbookWorker {
       }
       HandbookResult result=inspect(source);
       HandbookTasks.validateResult(result);
-      complete(claim,result);
+      Path marked=directory.resolve("marked.docx");
+      HandbookFiles.Evidence markedEvidence;
+      try {
+        markedDocument.generate(source,marked,result);
+        markedEvidence=HandbookFiles.evidence(marked,Duration.ofMinutes(2));
+      } catch(HandbookMarkedDocument.TooLarge|HandbookFiles.TooLarge error) {
+        recordFailure(claim,false,"MARKED_ARTIFACT_TOO_LARGE","生成的批注手册超过 50 MiB，请重新上传较小的手册");
+        return;
+      }
+      var artifact=new HandbookMarkedArtifact(claim.attempt(),markedEvidence.size(),markedEvidence.sha256());
+      markedUploadMayExist=true;
+      try(var content=Files.newInputStream(marked)) {
+        storage.put(claim.markedKey(),content,artifact.size(),HandbookFiles.DOCX);
+      }
+      preserveMarkedArtifact=complete(claim,result,artifact);
     } catch(HandbookFiles.TooLarge error) {
       recordFailure(claim,false,"ORIGINAL_INTEGRITY_FAILED","保存的手册原稿大小异常，请重新上传");
     } catch(HandbookDocumentException error) {
@@ -106,6 +129,7 @@ public class HandbookWorker {
           claim.id(),claim.attempt(),error.getClass().getSimpleName());
       recordFailure(claim,true,"INSPECTION_FAILED","手册检查暂时失败，将自动重试；持续失败时请重新上传");
     } finally {
+      if(markedUploadMayExist && !preserveMarkedArtifact) cleanupMarkedArtifact(claim);
       cleanup(directory,claim);
     }
   }
@@ -123,16 +147,24 @@ public class HandbookWorker {
     }
   }
 
-  private void complete(HandbookTasks.Claim claim,HandbookResult result) {
+  private boolean complete(HandbookTasks.Claim claim,HandbookResult result,HandbookMarkedArtifact artifact) {
     try {
-      if(!tasks.succeed(claim,result,Instant.now()))
+      if(!tasks.succeed(claim,result,artifact,Instant.now())) {
         log.warn("handbook_completion_fenced inspection={} attempt={}",claim.id(),claim.attempt());
+        return false;
+      }
+      return true;
     } catch(RuntimeException error) {
       log.warn("handbook_completion_uncertain inspection={} attempt={} errorType={}",
           claim.id(),claim.attempt(),error.getClass().getSimpleName());
       // A transport/commit error is not evidence that the result was rolled back.
       try {
         var saved=repository.findById(claim.id()).orElse(null);
+        if(saved!=null && saved.getStatus()==HandbookStatus.SUCCESS) {
+          if(!artifact.equals(saved.getMarkedArtifact()))
+            log.error("handbook_completion_artifact_mismatch inspection={} attempt={}",claim.id(),claim.attempt());
+          return true;
+        }
         if(saved!=null && saved.getStatus()==HandbookStatus.PROCESSING
             && saved.getAttempts()==claim.attempt() && Objects.equals(saved.getStartedAt(),claim.startedAt()))
           recordFailure(claim,true,"INSPECTION_COMMIT_FAILED","手册检查结果暂时无法保存，将自动重试");
@@ -141,7 +173,17 @@ public class HandbookWorker {
       } catch(RuntimeException readError) {
         log.error("handbook_completion_state_unavailable inspection={} attempt={} errorType={}",
             claim.id(),claim.attempt(),readError.getClass().getSimpleName());
+        return true;
       }
+      return false;
+    }
+  }
+
+  private void cleanupMarkedArtifact(HandbookTasks.Claim claim) {
+    try {storage.deletePrefix(claim.markedPrefix());}
+    catch(IOException|RuntimeException error) {
+      log.error("handbook_marked_artifact_cleanup_pending inspection={} attempt={} errorType={}",
+          claim.id(),claim.attempt(),error.getClass().getSimpleName());
     }
   }
 

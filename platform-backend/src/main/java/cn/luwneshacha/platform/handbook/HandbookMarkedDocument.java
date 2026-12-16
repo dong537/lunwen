@@ -18,6 +18,7 @@ import org.w3c.dom.*;
 /** Adds review comments to a copy of an uploaded DOCX without changing its source text. */
 @Component
 final class HandbookMarkedDocument {
+  static final class TooLarge extends IOException {}
   private static final String W=HandbookDocxReader.W;
   private static final String R="http://schemas.openxmlformats.org/package/2006/relationships";
   private static final String CT="http://schemas.openxmlformats.org/package/2006/content-types";
@@ -49,7 +50,7 @@ final class HandbookMarkedDocument {
       }
       check(deadline);
       if(Files.size(temporary)>HandbookFiles.MAX_BYTES)
-        throw new IOException("Marked DOCX exceeds the 50 MiB download limit");
+        throw new TooLarge();
       try {Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
       catch(AtomicMoveNotSupportedException unsupported) {
         Files.move(temporary,target,StandardCopyOption.REPLACE_EXISTING);

@@ -127,34 +127,61 @@ public class HandbookService {
     try {
       directory=Files.createTempDirectory("handbook-marked-");
       Path original=directory.resolve("original.docx"),marked=directory.resolve("marked.docx");
-      ObjectStorage.StoredObject source;
-      try {source=storage.get(item.getStorageDirectory()+"/original.docx");}
-      catch(IOException error) {
-        log.warn("handbook_marked_source_read_failed inspection={}",plan.id,error);
-        throw unavailable("STORAGE_UNAVAILABLE","原稿暂时无法读取，请稍后重试");
-      }
-      HandbookFiles.Evidence evidence;
-      try(source) {
-        evidence=HandbookFiles.save(source.stream(),original,Duration.ofMinutes(2));
-        if(source.size()!=item.getFileSize() || evidence.size()!=item.getFileSize() ||
-            !MessageDigest.isEqual(HexFormat.of().parseHex(evidence.sha256()),HexFormat.of().parseHex(item.getOriginalSha256())))
+      HandbookMarkedArtifact artifact=item.getMarkedArtifact();
+      if(artifact!=null) {
+        String key=item.getStorageDirectory()+"/marked/attempt-"+artifact.attempt()+"/marked.docx";
+        ObjectStorage.StoredObject stored;
+        try {stored=storage.get(key);}
+        catch(IOException error) {
+          log.warn("handbook_marked_artifact_read_failed inspection={}",plan.id,error);
+          throw unavailable("STORAGE_UNAVAILABLE","批注后的手册暂时无法读取，请稍后重试");
+        }
+        HandbookFiles.Evidence evidence;
+        try(stored) {
+          evidence=HandbookFiles.save(stored.stream(),marked,Duration.ofMinutes(5));
+        } catch(HandbookFiles.TooLarge error) {
+          throw unavailable("MARKED_INTEGRITY_FAILED","保存的批注手册大小校验失败，请联系管理员");
+        } catch(CancellationException error) {
+          log.warn("handbook_marked_artifact_copy_interrupted inspection={}",plan.id,error);
+          throw unavailable("MARKED_GENERATION_TIMEOUT","批注后的手册读取超时，请稍后重试");
+        } catch(IOException error) {
+          log.warn("handbook_marked_artifact_copy_failed inspection={}",plan.id,error);
+          throw unavailable("STORAGE_UNAVAILABLE","批注后的手册暂时无法读取，请稍后重试");
+        }
+        if(stored.size()!=artifact.size() || evidence.size()!=artifact.size() ||
+            !matchesSha256(evidence.sha256(),artifact.sha256()))
+          throw unavailable("MARKED_INTEGRITY_FAILED","保存的批注手册完整性校验失败，请稍后重试");
+      } else {
+        // SUCCESS records created before the artifact manifest migration keep a bounded legacy path.
+        ObjectStorage.StoredObject source;
+        try {source=storage.get(item.getStorageDirectory()+"/original.docx");}
+        catch(IOException error) {
+          log.warn("handbook_marked_source_read_failed inspection={}",plan.id,error);
+          throw unavailable("STORAGE_UNAVAILABLE","原稿暂时无法读取，请稍后重试");
+        }
+        HandbookFiles.Evidence evidence;
+        try(source) {
+          evidence=HandbookFiles.save(source.stream(),original,Duration.ofMinutes(2));
+          if(source.size()!=item.getFileSize() || evidence.size()!=item.getFileSize() ||
+              !matchesSha256(evidence.sha256(),item.getOriginalSha256()))
+            throw unavailable("ORIGINAL_INTEGRITY_FAILED","原稿校验失败，无法生成批注后的手册");
+        } catch(HandbookFiles.TooLarge error) {
           throw unavailable("ORIGINAL_INTEGRITY_FAILED","原稿校验失败，无法生成批注后的手册");
-      } catch(HandbookFiles.TooLarge error) {
-        throw unavailable("ORIGINAL_INTEGRITY_FAILED","原稿校验失败，无法生成批注后的手册");
-      } catch(CancellationException error) {
-        log.warn("handbook_marked_source_copy_interrupted inspection={}",plan.id,error);
-        throw unavailable("MARKED_GENERATION_TIMEOUT","批注后的手册生成超时，请稍后重试");
-      } catch(IOException error) {
-        log.warn("handbook_marked_source_copy_failed inspection={}",plan.id,error);
-        throw unavailable("STORAGE_UNAVAILABLE","原稿暂时无法读取，请稍后重试");
-      }
-      try {markedDocument.generate(original,marked,item.getResult());}
-      catch(CancellationException error) {
-        log.warn("handbook_marked_generation_timeout inspection={}",plan.id,error);
-        throw unavailable("MARKED_GENERATION_TIMEOUT","批注后的手册生成超时，请稍后重试");
-      } catch(IOException|HandbookDocumentException error) {
-        log.warn("handbook_marked_generation_failed inspection={}",plan.id,error);
-        throw unavailable("MARKED_DOWNLOAD_FAILED","批注后的手册暂时无法生成，请稍后重试");
+        } catch(CancellationException error) {
+          log.warn("handbook_marked_source_copy_interrupted inspection={}",plan.id,error);
+          throw unavailable("MARKED_GENERATION_TIMEOUT","批注后的手册生成超时，请稍后重试");
+        } catch(IOException error) {
+          log.warn("handbook_marked_source_copy_failed inspection={}",plan.id,error);
+          throw unavailable("STORAGE_UNAVAILABLE","原稿暂时无法读取，请稍后重试");
+        }
+        try {markedDocument.generate(original,marked,item.getResult());}
+        catch(CancellationException error) {
+          log.warn("handbook_marked_generation_timeout inspection={}",plan.id,error);
+          throw unavailable("MARKED_GENERATION_TIMEOUT","批注后的手册生成超时，请稍后重试");
+        } catch(IOException|HandbookDocumentException error) {
+          log.warn("handbook_marked_generation_failed inspection={}",plan.id,error);
+          throw unavailable("MARKED_DOWNLOAD_FAILED","批注后的手册暂时无法生成，请稍后重试");
+        }
       }
       user=actor(plan.current);checkPassword(user,plan);
       item=authorized(user,plan.id);markedDownloadable(item);
@@ -194,6 +221,13 @@ public class HandbookService {
   private static void checkPassword(User user,DownloadPlan plan) {
     if(!PasswordHasher.fingerprint(user.getPasswordHash()).equals(plan.passwordFingerprint))
       throw new ApiException(HttpStatus.UNAUTHORIZED,"SESSION_EXPIRED","登录已失效，请重新登录");
+  }
+  private static boolean matchesSha256(String actual,String expected) {
+    try {
+      return MessageDigest.isEqual(HexFormat.of().parseHex(actual),HexFormat.of().parseHex(expected));
+    } catch(IllegalArgumentException error) {
+      return false;
+    }
   }
   private static void markedDownloadable(HandbookInspection item) {
     if(!item.isOriginalAvailable() || item.getStatus()!=HandbookStatus.SUCCESS || item.getResult()==null)

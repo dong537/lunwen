@@ -12,7 +12,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** All lifecycle writes acquire a row lock and compare the complete lease token. */
 @Service
 public class HandbookTasks {
-  public record Claim(UUID id,String directory,int attempt,Instant startedAt,long fileSize,String sha256) {}
+  public record Claim(UUID id,String directory,int attempt,Instant startedAt,long fileSize,String sha256) {
+    public String markedPrefix(){return directory+"/marked/attempt-"+attempt+"/";}
+    public String markedKey(){return markedPrefix()+"marked.docx";}
+  }
   private final HandbookInspectionRepository repository;
   private final TransactionTemplate transaction;
   private final Duration lease;
@@ -32,12 +35,14 @@ public class HandbookTasks {
     }
     return Optional.empty();
   }
-  public boolean succeed(Claim claim,HandbookResult result,Instant now) {
+  public boolean succeed(Claim claim,HandbookResult result,HandbookMarkedArtifact artifact,Instant now) {
     validateResult(result);
+    if(artifact==null || artifact.attempt()!=claim.attempt())
+      throw new IllegalArgumentException("marked artifact must belong to the claimed attempt");
     return Boolean.TRUE.equals(transaction.execute(tx->{
       var item=repository.findByIdForUpdate(claim.id()).orElse(null);
       if(item==null || !item.owns(claim.attempt(),claim.startedAt(),now,lease)) return false;
-      item.succeed(result,now);repository.saveAndFlush(item);return true;
+      item.succeed(result,artifact,now);repository.saveAndFlush(item);return true;
     }));
   }
   public boolean fail(Claim claim,boolean retryable,String code,String message,Instant now) {

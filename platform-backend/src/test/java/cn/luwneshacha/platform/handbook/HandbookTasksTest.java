@@ -42,7 +42,7 @@ class HandbookTasksTest {
     when(repository.candidates(any(), any(), any())).thenReturn(List.of(id));
     when(repository.expired(any(), any(), any())).thenReturn(List.of(id));
     when(repository.findByIdForUpdate(id)).thenReturn(Optional.empty());
-    var tasks = new HandbookTasks(repository, manager, new HandbookProperties(true, Duration.ofMinutes(10)));
+    var tasks = new HandbookTasks(repository, manager, new HandbookProperties(true, Duration.ofMinutes(18)));
     var task = new Material(MaterialType.TASK_ASSIGNMENT, "任务书", Recognition.FOUND,
         Coverage.CHECKED, 0, List.of(pass("HB-TASK-01", "任务书 / 论文题目")));
     var proposal = new Material(MaterialType.PROPOSAL, "开题报告", Recognition.FOUND,
@@ -51,7 +51,7 @@ class HandbookTasksTest {
         Overall.NO_ISSUES_IN_CHECKED_SCOPE, 0, 0, List.of(task, proposal));
 
     tasks.claim(now);
-    tasks.succeed(claim, result, now);
+    tasks.succeed(claim, result, new HandbookMarkedArtifact(1,10,"a".repeat(64)), now);
     tasks.fail(claim, true, "INSPECTION_TIMEOUT", "检查超时", now);
     tasks.recoverExpired(now);
 

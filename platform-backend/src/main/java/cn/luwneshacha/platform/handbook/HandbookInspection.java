@@ -31,6 +31,9 @@ public class HandbookInspection {
   @Column(length=32) private String resultSchemaVersion;
   @Column(length=64) private String rulesetVersion;
   @JdbcTypeCode(SqlTypes.JSON) @Column(columnDefinition="jsonb") private HandbookResult result;
+  @Column(name="marked_artifact_attempt") private Integer markedArtifactAttempt;
+  @Column(name="marked_artifact_size") private Long markedArtifactSize;
+  @Column(name="marked_artifact_sha256",length=64) private String markedArtifactSha256;
   protected HandbookInspection() {}
   public HandbookInspection(UUID id,long studentId,String filename,long size,String sha256,Instant now) {
     this.id=Objects.requireNonNull(id);this.studentId=studentId;originalFilename=filename;fileSize=size;
@@ -61,9 +64,12 @@ public class HandbookInspection {
     return status==HandbookStatus.PROCESSING && attempts==attempt && Objects.equals(startedAt,started)
         && !now.isBefore(startedAt) && now.isBefore(startedAt.plus(lease));
   }
-  public void succeed(HandbookResult value,Instant now) {
+  public void succeed(HandbookResult value,HandbookMarkedArtifact artifact,Instant now) {
+    Objects.requireNonNull(artifact,"marked artifact");
+    if(artifact.attempt()!=attempts) throw new IllegalArgumentException("marked artifact attempt does not match inspection");
     if(status!=HandbookStatus.PROCESSING || result!=null) throw new IllegalStateException("result is immutable");
     result=Objects.requireNonNull(value);resultSchemaVersion=value.schemaVersion();rulesetVersion=value.rulesetVersion();
+    markedArtifactAttempt=artifact.attempt();markedArtifactSize=artifact.size();markedArtifactSha256=artifact.sha256();
     status=HandbookStatus.SUCCESS;completedAt=now;updatedAt=now;errorCode=null;errorMessage=null;
   }
   public void failAttempt(String code,String message,boolean retryable,Instant now) {
@@ -92,5 +98,8 @@ public class HandbookInspection {
   public String getErrorCode(){return errorCode;}
   public String getErrorMessage(){return errorMessage;}
   public HandbookResult getResult(){return result;}
+  public HandbookMarkedArtifact getMarkedArtifact(){
+    return markedArtifactAttempt==null?null:new HandbookMarkedArtifact(markedArtifactAttempt,markedArtifactSize,markedArtifactSha256);
+  }
   public String getStorageDirectory(){return "handbooks/"+id;}
 }

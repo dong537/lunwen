@@ -104,7 +104,8 @@ public class CosObjectStorage implements ObjectStorage {
   }
   static boolean validCleanupPrefix(String prefix) {
     return prefix != null && (prefix.matches("submissions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/(?:attempt-[1-3]/)?")
-        || prefix.matches("handbooks/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/"));
+        || prefix.matches("handbooks/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/")
+        || prefix.matches("handbooks/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/marked/attempt-[1-3]/"));
   }
   static IOException failure(String operation,Exception error) {
     String detail="type="+error.getClass().getSimpleName();

@@ -52,18 +52,33 @@ class HandbookInspectionTest {
         new Material(MaterialType.PROPOSAL,"开题报告",Recognition.FOUND,Coverage.CHECKED,0,
             List.of(new Issue("HB-PROP-01","论文题目",RuleStatus.PASS,"已填写","开题报告 / 论文题目")))));
     assertTrue(item.owns(1,now.plusSeconds(2),now.plusSeconds(3),Duration.ofMinutes(10)));
-    item.succeed(result,now.plusSeconds(3));
+    var artifact=new HandbookMarkedArtifact(1,10,"a".repeat(64));
+    item.succeed(result,artifact,now.plusSeconds(3));
     assertEquals(HandbookStatus.SUCCESS,item.getStatus());
     assertSame(result,item.getResult());
+    assertEquals(artifact,item.getMarkedArtifact());
     assertEquals(now.plusSeconds(3),item.getCompletedAt());
     assertTrue(item.isOriginalAvailable());
     assertNull(item.getErrorCode());assertNull(item.getErrorMessage());
     assertFalse(item.owns(1,now.plusSeconds(2),now.plusSeconds(4),Duration.ofMinutes(10)));
     assertFalse(item.canClaim(now.plusSeconds(1000),now.plusSeconds(400)));
-    assertThrows(IllegalStateException.class,()->item.succeed(result,now.plusSeconds(4)));
+    assertThrows(IllegalStateException.class,()->item.succeed(result,artifact,now.plusSeconds(4)));
     assertThrows(IllegalStateException.class,()->item.failAttempt("LATE_FAILURE","迟到失败",false,now.plusSeconds(4)));
     assertThrows(IllegalStateException.class,()->item.claim(now.plusSeconds(1000)));
     assertSame(result,item.getResult());
     assertEquals(now.plusSeconds(3),item.getCompletedAt());
+  }
+
+  @Test void successRequiresAValidArtifactForTheCurrentAttempt() {
+    var item=pending();item.confirmUploaded(now);item.claim(now.plusSeconds(1));
+    var result=new HandbookResult("1.0","handbook-2026-12-v1",Overall.NO_ISSUES_IN_CHECKED_SCOPE,0,0,List.of(
+        new Material(MaterialType.TASK_ASSIGNMENT,"任务书",Recognition.FOUND,Coverage.CHECKED,0,
+            List.of(new Issue("HB-TASK-01","论文题目",RuleStatus.PASS,"已填写","任务书 / 论文题目"))),
+        new Material(MaterialType.PROPOSAL,"开题报告",Recognition.FOUND,Coverage.CHECKED,0,
+            List.of(new Issue("HB-PROP-01","论文题目",RuleStatus.PASS,"已填写","开题报告 / 论文题目")))));
+    assertThrows(IllegalArgumentException.class,()->item.succeed(result,
+        new HandbookMarkedArtifact(2,10,"a".repeat(64)),now.plusSeconds(2)));
+    assertEquals(HandbookStatus.PROCESSING,item.getStatus());
+    assertNull(item.getMarkedArtifact());
   }
 }

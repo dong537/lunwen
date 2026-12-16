@@ -52,7 +52,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers
 class HandbookPersistenceIntegrationTest {
   private static final Instant NOW=Instant.parse("2026-12-02T01:02:03.123456789Z");
-  private static final Duration LEASE=Duration.ofMinutes(10);
+  private static final Duration LEASE=Duration.ofMinutes(18);
   private static final String SHA="a".repeat(64);
 
   @SpringBootConfiguration @EnableAutoConfiguration
@@ -109,28 +109,33 @@ class HandbookPersistenceIntegrationTest {
 
     var expected=checkedResult();
     Instant completed=claim.startedAt().plusSeconds(3);
-    assertTrue(tasks.succeed(claim,expected,completed));
+    var artifact=artifact(claim);
+    assertTrue(tasks.succeed(claim,expected,artifact,completed));
     var saved=reload(id);
     assertEquals(HandbookStatus.SUCCESS,saved.getStatus());
     assertTrue(saved.isOriginalAvailable());
     assertEquals(completed,saved.getCompletedAt());
     assertEquals(expected,saved.getResult());
+    assertEquals(artifact,saved.getMarkedArtifact());
     assertNotSame(expected,saved.getResult());
     assertEquals(Set.of(MaterialType.TASK_ASSIGNMENT,MaterialType.PROPOSAL),
         saved.getResult().materials().stream().map(Material::type).collect(java.util.stream.Collectors.toSet()));
     assertEquals(2,saved.getResult().problemCount());
     assertEquals(2,saved.getResult().reviewCount());
 
-    var row=jdbc.queryForMap("select result_schema_version,ruleset_version,result::text as result_json from handbook_inspection where id=?",id);
+    var row=jdbc.queryForMap("select result_schema_version,ruleset_version,result::text as result_json,marked_artifact_attempt,marked_artifact_size,marked_artifact_sha256 from handbook_inspection where id=?",id);
     assertEquals("1.0",row.get("result_schema_version"));
     assertEquals("handbook-2026-12-v1",row.get("ruleset_version"));
+    assertEquals(artifact.attempt(),((Number)row.get("marked_artifact_attempt")).intValue());
+    assertEquals(artifact.size(),((Number)row.get("marked_artifact_size")).longValue());
+    assertEquals(artifact.sha256(),row.get("marked_artifact_sha256"));
     var json=new ObjectMapper().readTree((String)row.get("result_json"));
     assertEquals("1.0",json.path("schemaVersion").textValue());
     assertEquals("handbook-2026-12-v1",json.path("rulesetVersion").textValue());
     assertEquals(2,json.path("materials").size());
     assertEquals(2,json.path("problemCount").intValue());
     assertEquals(2,json.path("reviewCount").intValue());
-    assertFalse(tasks.succeed(claim,expected,completed.plusSeconds(1)));
+    assertFalse(tasks.succeed(claim,expected,artifact,completed.plusSeconds(1)));
     assertFalse(tasks.fail(claim,false,"LATE_FAILURE","迟到的失败",completed.plusSeconds(1)));
     assertEquals(expected,reload(id).getResult());
   }
@@ -143,17 +148,19 @@ class HandbookPersistenceIntegrationTest {
     assertEquals(2,second.attempt());
     assertEquals(second.startedAt(),reload(id).getStartedAt());
     Instant completed=second.startedAt().plusSeconds(1);
-    assertFalse(tasks.succeed(first,checkedResult(),completed));
+    var firstArtifact=artifact(first);
+    var secondArtifact=artifact(second);
+    assertFalse(tasks.succeed(first,checkedResult(),firstArtifact,completed));
     assertFalse(tasks.fail(first,false,"STALE_FAILURE","旧任务失败",completed));
     var wrongTime=new HandbookTasks.Claim(second.id(),second.directory(),second.attempt(),
         second.startedAt().plusNanos(1),second.fileSize(),second.sha256());
-    assertFalse(tasks.succeed(wrongTime,checkedResult(),completed));
+    assertFalse(tasks.succeed(wrongTime,checkedResult(),secondArtifact,completed));
     var wrongAttempt=new HandbookTasks.Claim(second.id(),second.directory(),first.attempt(),
         second.startedAt(),second.fileSize(),second.sha256());
-    assertFalse(tasks.succeed(wrongAttempt,checkedResult(),completed));
+    assertFalse(tasks.succeed(wrongAttempt,checkedResult(),firstArtifact,completed));
     assertEquals(HandbookStatus.PROCESSING,reload(id).getStatus());
     assertNull(reload(id).getResult());
-    assertTrue(tasks.succeed(second,checkedResult(),completed));
+    assertTrue(tasks.succeed(second,checkedResult(),secondArtifact,completed));
     assertEquals(checkedResult(),reload(id).getResult());
   }
 
@@ -165,7 +172,7 @@ class HandbookPersistenceIntegrationTest {
           List.of(issue("HB-STRUCTURE",RuleStatus.REVIEW,"开题报告无法唯一识别","开题报告")));
       var expected=new HandbookResult("1.0","handbook-2026-12-v1",Overall.INCOMPLETE,0,1,
           List.of(checked(MaterialType.TASK_ASSIGNMENT,"任务书",List.of(issue("HB-TASK-01",RuleStatus.PASS,"已填写","任务书 / 论文题目"))),unavailable));
-      assertTrue(tasks.succeed(claim,expected,claim.startedAt().plusSeconds(1)));
+      assertTrue(tasks.succeed(claim,expected,artifact(claim),claim.startedAt().plusSeconds(1)));
       var saved=reload(id).getResult();
       assertEquals(expected,saved);
       assertEquals(Overall.INCOMPLETE,saved.overall());
@@ -179,6 +186,7 @@ class HandbookPersistenceIntegrationTest {
   @Test void migratedTableUsesJsonbAndRejectsImpossibleLifecycleRows() {
     assertEquals(1,jdbc.queryForObject("select count(*) from flyway_schema_history where version='8' and success",Integer.class));
     assertEquals("jsonb",jdbc.queryForObject("select data_type from information_schema.columns where table_schema=current_schema() and table_name='handbook_inspection' and column_name='result'",String.class));
+    assertEquals("integer",jdbc.queryForObject("select data_type from information_schema.columns where table_schema=current_schema() and table_name='handbook_inspection' and column_name='marked_artifact_attempt'",String.class));
     UUID id=reserve();
     assertThrows(DataIntegrityViolationException.class,()->jdbc.update("update handbook_inspection set status='SUCCESS',completed_at=? where id=?",java.sql.Timestamp.from(NOW),id));
     assertThrows(DataIntegrityViolationException.class,()->jdbc.update("update handbook_inspection set status='PROCESSING',attempts=1,started_at=? where id=?",java.sql.Timestamp.from(NOW),id));
@@ -226,6 +234,9 @@ class HandbookPersistenceIntegrationTest {
   }
   private HandbookInspection reload(UUID id) {
     return transaction.execute(tx->{entityManager.clear();return inspections.findById(id).orElseThrow();});
+  }
+  private static HandbookMarkedArtifact artifact(HandbookTasks.Claim claim) {
+    return new HandbookMarkedArtifact(claim.attempt(),1,SHA);
   }
   private static HandbookResult checkedResult() {
     return new HandbookResult("1.0","handbook-2026-12-v1",Overall.HAS_ISSUES,2,2,List.of(

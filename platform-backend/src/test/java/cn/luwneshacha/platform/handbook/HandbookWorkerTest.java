@@ -6,17 +6,22 @@ import static org.mockito.Mockito.*;
 
 import cn.luwneshacha.platform.storage.ObjectStorage;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipInputStream;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,21 +42,54 @@ class HandbookWorkerTest {
     var repository = mock(HandbookInspectionRepository.class);
     var storage = mock(ObjectStorage.class);
     var inspector = mock(HandbookInspector.class);
-    byte[] original = {1, 2, 3, 4};
+    byte[] original = handbookDocx();
     var claim = claim(original);
     when(storage.get("handbooks/" + claim.id() + "/original.docx"))
         .thenReturn(new ObjectStorage.StoredObject(new ByteArrayInputStream(original), original.length));
     var result = validResult();
     when(inspector.inspect(any(Path.class))).thenReturn(result);
-    when(tasks.succeed(eq(claim), eq(result), any())).thenReturn(true);
+    when(tasks.succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any())).thenReturn(true);
 
     worker(tasks, repository, storage, inspector).process(claim);
 
     verify(inspector).inspect(any(Path.class));
-    verify(tasks).succeed(eq(claim), eq(result), any());
+    verify(tasks).succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any());
     verify(tasks, never()).fail(any(), anyBoolean(), anyString(), anyString(), any());
     verify(storage, never()).deletePrefix(anyString());
     assertDirectoryEmpty(temp);
+  }
+
+  @Test
+  void persistsFailCommentsToAttemptSpecificCosArtifactBeforePublishingSuccess() throws Exception {
+    var tasks = mock(HandbookTasks.class);
+    var repository = mock(HandbookInspectionRepository.class);
+    var storage = mock(ObjectStorage.class);
+    var inspector = mock(HandbookInspector.class);
+    byte[] original = handbookDocx();
+    var claim = claim(original);
+    var result = resultWithFail();
+    Map<String, byte[]> uploaded = new HashMap<>();
+    when(storage.get(claim.directory() + "/original.docx"))
+        .thenReturn(new ObjectStorage.StoredObject(new ByteArrayInputStream(original), original.length));
+    when(inspector.inspect(any(Path.class))).thenReturn(result);
+    doAnswer(call -> {
+      uploaded.put(call.getArgument(0), ((InputStream) call.getArgument(1)).readAllBytes());
+      return null;
+    }).when(storage).put(anyString(), any(InputStream.class), anyLong(), anyString());
+
+    worker(tasks, repository, storage, inspector).process(claim);
+
+    String key = claim.directory() + "/marked/attempt-" + claim.attempt() + "/marked.docx";
+    byte[] marked = uploaded.get(key);
+    assertNotNull(marked, "the worker must persist a marked artifact before publishing SUCCESS");
+    Map<String, byte[]> parts = new HashMap<>();
+    try (var zip = new ZipInputStream(new ByteArrayInputStream(marked))) {
+      for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry())
+        parts.put(entry.getName(), zip.readAllBytes());
+    }
+    assertTrue(parts.containsKey("word/comments.xml"));
+    assertTrue(new String(parts.get("word/comments.xml"), StandardCharsets.UTF_8).contains("缺少手册题目"));
+    assertFalse(parts.containsKey("word/" + "not-a-comment.xml"));
   }
 
   @Test
@@ -77,7 +115,7 @@ class HandbookWorkerTest {
     var repository = mock(HandbookInspectionRepository.class);
     var storage = mock(ObjectStorage.class);
     var inspector = mock(HandbookInspector.class);
-    byte[] original = {1, 2, 3};
+    byte[] original = handbookDocx();
     var claim = claim(original);
     when(storage.get(anyString())).thenReturn(new ObjectStorage.StoredObject(new ByteArrayInputStream(original), original.length));
     doThrow(new HandbookDocumentException("invalid docx")).when(inspector).inspect(any(Path.class));
@@ -85,7 +123,7 @@ class HandbookWorkerTest {
     worker(tasks, repository, storage, inspector).process(claim);
 
     verify(tasks).fail(eq(claim), eq(false), eq("INVALID_DOCX"), anyString(), any());
-    verify(tasks, never()).succeed(any(), any(), any());
+    verify(tasks, never()).succeed(any(), any(), any(), any());
     verify(storage, never()).deletePrefix(anyString());
     assertDirectoryEmpty(temp);
   }
@@ -115,16 +153,17 @@ class HandbookWorkerTest {
     var repository = mock(HandbookInspectionRepository.class);
     var storage = mock(ObjectStorage.class);
     var inspector = mock(HandbookInspector.class);
-    byte[] original = {1, 2, 3};
+    byte[] original = handbookDocx();
     var claim = claim(original);
     when(storage.get(anyString())).thenReturn(new ObjectStorage.StoredObject(new ByteArrayInputStream(original), original.length));
     var result = validResult();
     when(inspector.inspect(any(Path.class))).thenReturn(result);
-    when(tasks.succeed(eq(claim), eq(result), any())).thenReturn(false);
+    when(tasks.succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any())).thenReturn(false);
 
     worker(tasks, repository, storage, inspector).process(claim);
 
-    verify(tasks).succeed(eq(claim), eq(result), any());
+    verify(tasks).succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any());
+    verify(storage).deletePrefix(claim.markedPrefix());
     verify(tasks, never()).fail(any(), anyBoolean(), anyString(), anyString(), any());
     assertDirectoryEmpty(temp);
   }
@@ -150,17 +189,17 @@ class HandbookWorkerTest {
     var repository = mock(HandbookInspectionRepository.class);
     var storage = mock(ObjectStorage.class);
     var inspector = mock(HandbookInspector.class);
-    byte[] original = {1, 2, 3};
+    byte[] original = handbookDocx();
     var claim = claim(original);
     when(storage.get(anyString())).thenReturn(new ObjectStorage.StoredObject(
         new ByteArrayInputStream(original), 999));
     var result = validResult();
     when(inspector.inspect(any(Path.class))).thenReturn(result);
-    when(tasks.succeed(eq(claim), eq(result), any())).thenReturn(true);
+    when(tasks.succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any())).thenReturn(true);
 
     worker(tasks, repository, storage, inspector).process(claim);
 
-    verify(tasks).succeed(eq(claim), eq(result), any());
+    verify(tasks).succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any());
     verify(tasks, never()).fail(any(), anyBoolean(), anyString(), anyString(), any());
     assertDirectoryEmpty(temp);
   }
@@ -215,7 +254,7 @@ class HandbookWorkerTest {
       verify(tasks).fail(eq(first), eq(true), eq("INSPECTION_TIMEOUT"), anyString(), any());
       verify(tasks).fail(eq(second), eq(true), eq("INSPECTION_BUSY"), anyString(), any());
       verify(inspector, times(1)).inspect(any(Path.class));
-      verify(tasks, never()).succeed(any(), any(), any());
+      verify(tasks, never()).succeed(any(), any(), any(), any());
       verify(storage, never()).deletePrefix(anyString());
     } finally {
       release.countDown();
@@ -239,7 +278,7 @@ class HandbookWorkerTest {
     assertTrue(Thread.currentThread().isInterrupted());
     Thread.interrupted();
     verify(tasks).fail(eq(claim), eq(true), eq("INSPECTION_TIMEOUT"), anyString(), any());
-    verify(tasks, never()).succeed(any(), any(), any());
+    verify(tasks, never()).succeed(any(), any(), any(), any());
     verifyNoInteractions(storage, inspector);
     assertDirectoryEmpty(temp);
   }
@@ -250,15 +289,15 @@ class HandbookWorkerTest {
     var repository = mock(HandbookInspectionRepository.class);
     var storage = mock(ObjectStorage.class);
     var inspector = mock(HandbookInspector.class);
-    byte[] original = {1, 2, 3};
+    byte[] original = handbookDocx();
     var claim = claim(original);
     var result = validResult();
     when(storage.get(anyString())).thenReturn(new ObjectStorage.StoredObject(
         new ByteArrayInputStream(original), original.length));
     when(inspector.inspect(any(Path.class))).thenReturn(result);
-    when(tasks.succeed(eq(claim), eq(result), any())).thenThrow(new IllegalStateException("unknown commit"));
+    when(tasks.succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any())).thenThrow(new IllegalStateException("unknown commit"));
     var saved = processing(claim);
-    saved.succeed(result, Instant.now());
+    saved.succeed(result, new HandbookMarkedArtifact(claim.attempt(), 1, "a".repeat(64)), Instant.now());
     when(repository.findById(claim.id())).thenReturn(Optional.of(saved));
 
     worker(tasks, repository, storage, inspector).process(claim);
@@ -275,13 +314,13 @@ class HandbookWorkerTest {
     var repository = mock(HandbookInspectionRepository.class);
     var storage = mock(ObjectStorage.class);
     var inspector = mock(HandbookInspector.class);
-    byte[] original = {1, 2, 3};
+    byte[] original = handbookDocx();
     var claim = claim(original);
     var result = validResult();
     when(storage.get(anyString())).thenReturn(new ObjectStorage.StoredObject(
         new ByteArrayInputStream(original), original.length));
     when(inspector.inspect(any(Path.class))).thenReturn(result);
-    when(tasks.succeed(eq(claim), eq(result), any())).thenThrow(new IllegalStateException("unknown commit"));
+    when(tasks.succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any())).thenThrow(new IllegalStateException("unknown commit"));
     var saved = processing(claim);
     saved.claim(claim.startedAt().plusSeconds(601));
     when(repository.findById(claim.id())).thenReturn(Optional.of(saved));
@@ -299,13 +338,13 @@ class HandbookWorkerTest {
     var repository = mock(HandbookInspectionRepository.class);
     var storage = mock(ObjectStorage.class);
     var inspector = mock(HandbookInspector.class);
-    byte[] original = {1, 2, 3};
+    byte[] original = handbookDocx();
     var claim = claim(original);
     var result = validResult();
     when(storage.get(anyString())).thenReturn(new ObjectStorage.StoredObject(
         new ByteArrayInputStream(original), original.length));
     when(inspector.inspect(any(Path.class))).thenReturn(result);
-    when(tasks.succeed(eq(claim), eq(result), any())).thenThrow(new IllegalStateException("unknown commit"));
+    when(tasks.succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any())).thenThrow(new IllegalStateException("unknown commit"));
     when(repository.findById(claim.id())).thenThrow(new IllegalStateException("database unavailable"));
 
     assertDoesNotThrow(() -> worker(tasks, repository, storage, inspector).process(claim));
@@ -321,22 +360,22 @@ class HandbookWorkerTest {
     var repository = mock(HandbookInspectionRepository.class);
     var storage = mock(ObjectStorage.class);
     var inspector = mock(HandbookInspector.class);
-    byte[] original = {1, 2, 3};
+    byte[] original = handbookDocx();
     var claim = claim(original);
     var result = validResult();
     when(storage.get(anyString())).thenReturn(new ObjectStorage.StoredObject(
         new ByteArrayInputStream(original), original.length));
     when(inspector.inspect(any(Path.class))).thenReturn(result);
-    when(tasks.succeed(eq(claim), eq(result), any())).thenThrow(new IllegalStateException("unknown commit"));
+    when(tasks.succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any())).thenThrow(new IllegalStateException("unknown commit"));
     when(repository.findById(claim.id())).thenReturn(Optional.of(processing(claim)));
 
     worker(tasks, repository, storage, inspector).process(claim);
 
     var order = inOrder(tasks, repository);
-    order.verify(tasks).succeed(eq(claim), eq(result), any());
+    order.verify(tasks).succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any());
     order.verify(repository).findById(claim.id());
     order.verify(tasks).fail(eq(claim), eq(true), eq("INSPECTION_COMMIT_FAILED"), anyString(), any());
-    verify(storage, never()).deletePrefix(anyString());
+    verify(storage).deletePrefix(claim.markedPrefix());
     assertDirectoryEmpty(temp);
   }
 
@@ -391,6 +430,28 @@ class HandbookWorkerTest {
             "已填写", "开题报告 / 论文题目")));
     return new HandbookResult("1.0", "handbook-2026-12-v1", HandbookResult.Overall.NO_ISSUES_IN_CHECKED_SCOPE,
         0, 0, List.of(task, proposal));
+  }
+
+  private static HandbookResult resultWithFail() {
+    var task = new HandbookResult.Material(HandbookResult.MaterialType.TASK_ASSIGNMENT, "任务书",
+        HandbookResult.Recognition.FOUND, HandbookResult.Coverage.CHECKED, 1,
+        List.of(new HandbookResult.Issue("HB-TASK-01", "论文题目", HandbookResult.RuleStatus.FAIL,
+            "缺少手册题目", "任务书 / 论文题目")));
+    var proposal = new HandbookResult.Material(HandbookResult.MaterialType.PROPOSAL, "开题报告",
+        HandbookResult.Recognition.FOUND, HandbookResult.Coverage.CHECKED, 0,
+        List.of(new HandbookResult.Issue("HB-PROPOSAL-01", "论文题目", HandbookResult.RuleStatus.PASS,
+            "已填写", "开题报告 / 论文题目")));
+    return new HandbookResult("1.0", "handbook-2026-12-v1", HandbookResult.Overall.HAS_ISSUES,
+        1, 0, List.of(task, proposal));
+  }
+
+  private static byte[] handbookDocx() throws IOException {
+    try (var document = new XWPFDocument(); var output = new ByteArrayOutputStream()) {
+      document.createParagraph().createRun().setText("任务书");
+      document.createParagraph().createRun().setText("论文题目");
+      document.write(output);
+      return output.toByteArray();
+    }
   }
 
   private static HandbookInspection processing(HandbookTasks.Claim claim) {

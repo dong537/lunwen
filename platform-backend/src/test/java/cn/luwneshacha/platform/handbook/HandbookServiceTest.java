@@ -15,6 +15,7 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
 import java.util.zip.*;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
@@ -308,7 +309,7 @@ class HandbookServiceTest {
     assertApi(HttpStatus.CONFLICT,"FILE_NOT_AVAILABLE",()->service.prepareMarkedDownload(actor(student),success.getId()));
   }
 
-  @Test void markedControllerDownloadsCompletedDocxWithPrivateAttachmentHeaders() throws Exception {
+  @Test void markedControllerDownloadsThePersistedMarkedArtifactWithPrivateAttachmentHeaders() throws Exception {
     byte[] original=docx();var item=completedRecord(student,original);
     Set<Path> tempBefore=markedTempDirectories();
     var response=new HandbookController(service).marked(actor(student),item.getId());
@@ -319,7 +320,13 @@ class HandbookServiceTest {
     assertEquals("handbook_批注后.docx",ContentDisposition.parse(
         response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION)).getFilename());
     var output=new ByteArrayOutputStream();Objects.requireNonNull(response.getBody()).writeTo(output);
-    assertArrayEquals(original,output.toByteArray());
+    byte[] savedMarked=storage.objects.get(markedKey(item));
+    assertNotNull(savedMarked);
+    assertArrayEquals(savedMarked,output.toByteArray());
+    assertFalse(Arrays.equals(original,output.toByteArray()));
+    assertTrue(zipEntries(output.toByteArray()).containsKey("word/comments.xml"));
+    assertTrue(new String(zipEntries(output.toByteArray()).get("word/comments.xml"),StandardCharsets.UTF_8)
+        .contains("缺少任务书题目"));
     assertEquals(1,storage.opens);assertEquals(1,storage.closes);
     assertEquals(tempBefore,markedTempDirectories());
     assertArrayEquals(original,storage.objects.get(item.getStorageDirectory()+"/original.docx"));
@@ -419,18 +426,38 @@ class HandbookServiceTest {
     assertEquals(tempBefore,markedTempDirectories());
   }
 
-  @Test void markedDownloadRejectsWrongSourceHashSizeAndStorageMetadata() throws Exception {
+  @Test void markedDownloadRejectsCorruptPersistedArtifactSizeAndHash() throws Exception {
     byte[] original=docx();var item=completedRecord(student,original);
+    var plan=service.prepareMarkedDownload(actor(student),item.getId());
+    byte[] marked=storage.objects.get(markedKey(item));
+    byte[] changed=marked.clone();changed[changed.length-1]^=1;
+    storage.objects.put(markedKey(item),changed);
+    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"MARKED_INTEGRITY_FAILED",()->service.openMarkedDownload(plan));
+    storage.objects.put(markedKey(item),Arrays.copyOf(marked,marked.length-1));
+    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"MARKED_INTEGRITY_FAILED",()->service.openMarkedDownload(plan));
+    storage.objects.put(markedKey(item),marked);storage.metadataSize=1L;
+    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"MARKED_INTEGRITY_FAILED",()->service.openMarkedDownload(plan));
+    assertEquals(3,storage.opens);assertEquals(3,storage.closes);
+    assertEquals(HandbookStatus.SUCCESS,item.getStatus());
+  }
+
+  @Test void legacySuccessWithoutArtifactManifestStillUsesOriginalAndSavedResult() throws Exception {
+    byte[] original=docx();var item=legacyCompletedRecord(student,original);
+    var plan=service.prepareMarkedDownload(actor(student),item.getId());
+    try(var downloaded=service.openMarkedDownload(plan)) {
+      assertArrayEquals(original,downloaded.stream().readAllBytes());
+    }
+    assertEquals(1,storage.opens);
+    assertArrayEquals(original,storage.objects.get(item.getStorageDirectory()+"/original.docx"));
+  }
+
+  @Test void legacyMarkedDownloadStillRejectsCorruptOriginal() throws Exception {
+    byte[] original=docx();var item=legacyCompletedRecord(student,original);
     var plan=service.prepareMarkedDownload(actor(student),item.getId());
     byte[] changed=original.clone();changed[changed.length-1]^=1;
     storage.objects.put(item.getStorageDirectory()+"/original.docx",changed);
     assertApi(HttpStatus.SERVICE_UNAVAILABLE,"ORIGINAL_INTEGRITY_FAILED",()->service.openMarkedDownload(plan));
-    storage.objects.put(item.getStorageDirectory()+"/original.docx",Arrays.copyOf(original,original.length-1));
-    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"ORIGINAL_INTEGRITY_FAILED",()->service.openMarkedDownload(plan));
-    storage.objects.put(item.getStorageDirectory()+"/original.docx",original);storage.metadataSize=1L;
-    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"ORIGINAL_INTEGRITY_FAILED",()->service.openMarkedDownload(plan));
-    assertEquals(3,storage.opens);assertEquals(3,storage.closes);
-    assertEquals(HandbookStatus.SUCCESS,item.getStatus());
+    assertEquals(1,storage.opens);assertEquals(1,storage.closes);
   }
 
   @Test void markedDownloadStorageFailureIsRecoverableWithoutChangingResult() throws Exception {
@@ -485,13 +512,64 @@ class HandbookServiceTest {
     var item=new HandbookInspection(UUID.randomUUID(),owner.getId(),"handbook.docx",original.length,
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(original)),Instant.now());
     item.confirmUploaded(Instant.now());item.claim(Instant.now());
+    var fail=new HandbookResult.Issue("HB-TASK-01","论文题目",HandbookResult.RuleStatus.FAIL,"缺少任务书题目","任务书 / 论文题目");
+    var pass=new HandbookResult.Issue("HB-02","Checked",HandbookResult.RuleStatus.PASS,"Valid","body");
+    var task=new HandbookResult.Material(HandbookResult.MaterialType.TASK_ASSIGNMENT,"Task",HandbookResult.Recognition.FOUND,
+        HandbookResult.Coverage.CHECKED,1,List.of(fail));
+    var proposal=new HandbookResult.Material(HandbookResult.MaterialType.PROPOSAL,"Proposal",HandbookResult.Recognition.FOUND,
+        HandbookResult.Coverage.CHECKED,0,List.of(pass));
+    var result=new HandbookResult("1.0","handbook-2026-12-v1",HandbookResult.Overall.HAS_ISSUES,1,0,List.of(task,proposal));
+    byte[] marked=generateMarked(original,result);
+    var artifact=new HandbookMarkedArtifact(1,marked.length,
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(marked)));
+    item.succeed(result,artifact,Instant.now());
+    records.put(item.getId(),item);storage.objects.put(item.getStorageDirectory()+"/original.docx",original);
+    storage.objects.put(markedKey(item),marked);return item;
+  }
+
+  private HandbookInspection legacyCompletedRecord(User owner,byte[] original) throws Exception {
+    var item=new HandbookInspection(UUID.randomUUID(),owner.getId(),"handbook.docx",original.length,
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(original)),Instant.now());
+    item.confirmUploaded(Instant.now());item.claim(Instant.now());
     var pass=new HandbookResult.Issue("HB-01","Checked",HandbookResult.RuleStatus.PASS,"Valid","body");
     var task=new HandbookResult.Material(HandbookResult.MaterialType.TASK_ASSIGNMENT,"Task",HandbookResult.Recognition.FOUND,
         HandbookResult.Coverage.CHECKED,0,List.of(pass));
     var proposal=new HandbookResult.Material(HandbookResult.MaterialType.PROPOSAL,"Proposal",HandbookResult.Recognition.FOUND,
         HandbookResult.Coverage.CHECKED,0,List.of(pass));
-    item.succeed(new HandbookResult("1.0","handbook-2026-12-v1",HandbookResult.Overall.NO_ISSUES_IN_CHECKED_SCOPE,0,0,List.of(task,proposal)),Instant.now());
+    var result=new HandbookResult("1.0","handbook-2026-12-v1",HandbookResult.Overall.NO_ISSUES_IN_CHECKED_SCOPE,0,0,List.of(task,proposal));
+    byte[] artifactBytes=generateMarked(original,result);
+    item.succeed(result,new HandbookMarkedArtifact(1,artifactBytes.length,
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(artifactBytes))),Instant.now());
+    ReflectionTestUtils.setField(item,"markedArtifactAttempt",null);
+    ReflectionTestUtils.setField(item,"markedArtifactSize",null);
+    ReflectionTestUtils.setField(item,"markedArtifactSha256",null);
     records.put(item.getId(),item);storage.objects.put(item.getStorageDirectory()+"/original.docx",original);return item;
+  }
+
+  private static String markedKey(HandbookInspection item) {
+    return item.getStorageDirectory()+"/marked/attempt-1/marked.docx";
+  }
+
+  private byte[] generateMarked(byte[] original,HandbookResult result) throws Exception {
+    Path directory=Files.createTempDirectory("handbook-service-test-");
+    Path source=directory.resolve("original.docx"),marked=directory.resolve("marked.docx");
+    try {
+      Files.write(source,original);
+      new HandbookMarkedDocument().generate(source,marked,result);
+      return Files.readAllBytes(marked);
+    } finally {
+      try(var files=Files.walk(directory)) {
+        for(Path path:files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+      }
+    }
+  }
+
+  private static Map<String,byte[]> zipEntries(byte[] document) throws IOException {
+    Map<String,byte[]> entries=new HashMap<>();
+    try(var zip=new ZipInputStream(new ByteArrayInputStream(document))) {
+      for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry()) entries.put(entry.getName(),zip.readAllBytes());
+    }
+    return entries;
   }
 
   private User user(long id,Role role,Long teacherId) {
@@ -514,16 +592,11 @@ class HandbookServiceTest {
     var error=assertThrows(ApiException.class,action);assertEquals(status,error.status());assertEquals(code,error.code());
   }
   private static byte[] docx() throws IOException {
-    var output=new ByteArrayOutputStream();
-    try(var zip=new ZipOutputStream(output)) {
-      entry(zip,"[Content_Types].xml","<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'><Override PartName='/word/document.xml' ContentType='application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'/></Types>");
-      entry(zip,"_rels/.rels","<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='rId1' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument' Target='word/document.xml'/></Relationships>");
-      entry(zip,"word/document.xml","<w:document xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'><w:body><w:p><w:r><w:t>合订手册</w:t></w:r></w:p></w:body></w:document>");
+    try(var document=new XWPFDocument();var output=new ByteArrayOutputStream()) {
+      document.createParagraph().createRun().setText("合订手册");
+      document.write(output);
+      return output.toByteArray();
     }
-    return output.toByteArray();
-  }
-  private static void entry(ZipOutputStream zip,String name,String xml) throws IOException {
-    zip.putNextEntry(new ZipEntry(name));zip.write(xml.getBytes(StandardCharsets.UTF_8));zip.closeEntry();
   }
   private static final class Transactions implements PlatformTransactionManager {
     int commits,failCommit;

@@ -75,14 +75,16 @@ View 固定字段：`id, studentId, originalFilename, fileSize, sha256, status, 
 | 配置/预算 | 默认值与约束 |
 | --- | --- |
 | `platform.handbook.enabled` | true；false 仅停止手册 Worker 创建，不代表关闭 API 或取消已持久任务。 |
-| `platform.handbook.lease` | `PT10M`；必须严格大于 8 分钟，否则拒绝配置绑定。 |
+| `platform.handbook.lease` | `PT18M`；必须严格大于 17 分钟，否则拒绝配置绑定。 |
 | `platform.handbook.poll-delay-ms` | 3000，调度 fixedDelay，先回收过期记录再领取。 |
 | 原稿读取 | `CosObjectStorage.REQUEST_BUDGET=PT5M`，在 storage.get 前计时，剩余预算用于实际流复制；不信任 Content-Length。 |
 | 解析 | `HandbookWorker.INSPECTION_BUDGET=PT2M`；测试构造器只允许正值且不大于 2 分钟。 |
 | 生命周期事务 | `HandbookTasks` 的 TransactionTemplate timeout=60 秒；claim/succeed/fail/recoverExpired 共用。 |
 | 临时目录 | 生产根为 JVM `java.io.tmpdir`，每次创建 `handbook-attempt-*`，内部为 original.docx。 |
 
-8 分钟租约下界由 5 分钟读原稿 + 2 分钟解析 + 1 分钟状态事务预算组成；每个状态事务 60 秒不是“回执不明后的重读和补偿总耗时必在 60 秒内”的保证。真实大小与 SHA-256 均匹配 Claim 后才解析，流必须关闭；finally 尝试清理本次临时目录，清理失败记录安全日志，不删 COS 原稿。
+17 分钟租约下界由 5 分钟读原稿 + 2 分钟解析 + 2 分钟批注 DOCX 生成 + 2 分钟生成文件哈希 + 5 分钟上传 + 1 分钟状态事务预算组成；默认租约为 PT18M。每个状态事务 60 秒不是“回执不明后的重读和补偿总耗时必在 60 秒内”的保证。真实大小与 SHA-256 均匹配 Claim 后才解析，流必须关闭；finally 尝试清理本次临时目录，清理失败记录安全日志，不删 COS 原稿。
+
+Worker 必须从已校验的原稿生成批注 DOCX，并先写入 `handbooks/<uuid>/marked/attempt-<n>/marked.docx`，再通过同一 `id + attempt + startedAt` fencing 事务把 SUCCESS、检查结果和批注产物的 attempt/size/SHA-256 清单一起提交。每次重试使用独立 attempt 前缀；生成/上传失败或 fencing 拒绝时只清理该 attempt 前缀。数据库成功回执不明且无法读取状态时保留对象，避免删除已发布产物。迁移前 SUCCESS 行的清单字段允许为空，Service 对这类历史行走原稿临时生成路径；新 Worker 写入成功必须具有非空清单。
 
 解析执行器固定 **1 个 daemon 线程 + SynchronousQueue 零队列 + AbortPolicy**。超时/中断会 cancel(true)，但这不保证解析器已经退出。不响应中断的解析器仍占住唯一线程，后续提交产生 `INSPECTION_BUSY`；不能增建线程或排队掩盖占用，恢复依赖该解析器退出或重启服务。close 只 shutdownNow，不无限等待。处理入口已中断时不创建临时目录、不读取原稿，并保留中断标志。
 
@@ -134,14 +136,14 @@ succeed 抛异常不能证明回滚：先重读数据库，已 SUCCESS、新 att
 
 测试位于 `platform-backend/src/test/java/cn/luwneshacha/platform/handbook/`，每次涉及的契约至少覆盖：
 
-- `HandbookResultTest`、`HandbookTasksTest`：恰好两种材料、版本/重复规则/汇总拒绝，REVIEW 与 INCOMPLETE 分离，四类生命周期事务 timeout 均为 60 秒。
+- `HandbookResultTest`、`HandbookTasksTest`：恰好两种材料、版本/重复规则/汇总拒绝，REVIEW 与 INCOMPLETE 分离，批注清单 attempt/大小/SHA-256 校验，四类生命周期事务 timeout 均为 60 秒。
 - `HandbookInspectionTest`：原稿确认前不可领取；30 秒重试、最多 3 次、租约边界、终态结果不可覆盖、失败原稿仍可下载。
-- `HandbookWorkerTest`：实际大小和哈希、忽略错误 Content-Length、无效 DOCX 不重试；预中断不读 COS 且标志保留；忽略中断的解析器先超时后 BUSY、无第二解析线程；提交回执不明的四种重读分支、原稿保留、临时文件清理。
+- `HandbookWorkerTest`：实际大小和哈希、忽略错误 Content-Length、无效 DOCX 不重试；验证批注 DOCX 上传先于 SUCCESS，artifact 清单绑定当前 attempt；预中断不读 COS 且标志保留；忽略中断的解析器先超时后 BUSY、无第二解析线程；提交回执不明时重读清单并保留已发布/未知产物、fencing 拒绝清理精确 attempt 前缀，原稿保留、临时文件清理。
 - `HandbookInspectorTest`：真实结构、标题变体、目录排除、缺失/重复、表内结构及不确定证据，不把样本个人信息固化为规则。
 - `HandbookServiceTest`：安全上传、预留锁内账号删除/停用/强制改密/角色变化拒绝且不写历史或 COS、实际流上限、精确补偿前缀、未知提交回执不删原稿、本人/当前导师授权、排队下载前撤权、批注后手册可用状态/原稿完整性/失败恢复/流关闭清理与幂等性，以及分页边界。
 - `HandbookPersistenceIntegrationTest`：真实 PostgreSQL/Flyway V8、JSONB 往返、数据库约束、微秒令牌与过期 attempt 拒绝、关系变更后的历史/详情/下载授权；替身不能代替行锁/数据库验收。
 - `frontend/src/features/handbooks/{HandbookPages,HandbookFlows}.test.tsx`、`handbook-state.test.ts`：上传/轮询/完成/失败后重传、仅两项、异常 DTO、401/403/404 隐藏缓存、身份切换迟到响应不能导航或污染缓存。
-- 配置边界必须断言默认 PT10M 合法、null/不大于 PT8M 拒绝；发布需另验真实样本、数据库、COS 和浏览器关键路径。API 替身浏览器验证只证明前端行为，不代表真实 PostgreSQL/COS 已验收。测试执行结果归任务验证记录，不由本规范宣称通过。
+- 配置边界必须断言默认 PT18M 合法、null/不大于 PT17M 拒绝；发布需另验真实样本、数据库、COS 和浏览器关键路径。API 替身浏览器验证只证明前端行为，不代表真实 PostgreSQL/COS 已验收。测试执行结果归任务验证记录，不由本规范宣称通过。
 
 ## 7. 反例与正确做法
 

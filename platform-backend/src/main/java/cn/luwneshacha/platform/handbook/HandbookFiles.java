@@ -29,4 +29,21 @@ final class HandbookFiles {
     }
     return new Evidence(size,HexFormat.of().formatHex(hash.digest()));
   }
+  static Evidence evidence(Path source,Duration budget) throws IOException {
+    long end=System.nanoTime()+budget.toNanos(),size=0;
+    MessageDigest hash;
+    try {hash=MessageDigest.getInstance("SHA-256");}
+    catch(NoSuchAlgorithmException impossible){throw new IllegalStateException("SHA-256 unavailable",impossible);}
+    try(var input=Files.newInputStream(source)) {
+      byte[] buffer=new byte[64*1024];
+      for(int count;(count=input.read(buffer))!=-1;) {
+        if(Thread.currentThread().isInterrupted()) throw new CancellationException("handbook evidence interrupted");
+        if(System.nanoTime()>=end) throw new CancellationException("handbook evidence deadline exceeded");
+        size+=count;if(size>MAX_BYTES) throw new TooLarge();
+        hash.update(buffer,0,count);
+      }
+    }
+    if(size==0) throw new IOException("marked DOCX is empty");
+    return new Evidence(size,HexFormat.of().formatHex(hash.digest()));
+  }
 }

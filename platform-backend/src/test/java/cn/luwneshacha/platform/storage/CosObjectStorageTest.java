@@ -11,6 +11,13 @@ import java.util.concurrent.*;
 import org.junit.jupiter.api.Test;
 
 class CosObjectStorageTest {
+  @Test void cleanupPrefixAllowsOnlyExplicitHandbookAttemptArtifactPrefixes() {
+    assertTrue(CosObjectStorage.validCleanupPrefix("handbooks/123e4567-e89b-12d3-a456-426614174000/marked/attempt-2/"));
+    assertFalse(CosObjectStorage.validCleanupPrefix("handbooks/123e4567-e89b-12d3-a456-426614174000/marked/"));
+    assertFalse(CosObjectStorage.validCleanupPrefix("handbooks/123e4567-e89b-12d3-a456-426614174000/marked/attempt-4/"));
+    assertFalse(CosObjectStorage.validCleanupPrefix("handbooks/123e4567-e89b-12d3-a456-426614174000/marked/attempt-2/../"));
+  }
+
   @Test void internalEndpointSuffixKeepsBucketPrefix() {
     var builder=new SuffixEndpointBuilder("cos-internal.ap-shanghai.myqcloud.com");
     assertEquals("thesis-1250000000.cos-internal.ap-shanghai.myqcloud.com",
