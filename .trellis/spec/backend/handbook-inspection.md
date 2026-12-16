@@ -62,9 +62,9 @@ View 固定字段：`id, studentId, originalFilename, fileSize, sha256, status, 
 
 上传顺序为本地校验和计算哈希 → 短事务预留 → 事务外 COS 上传 → 短事务确认。预留事务先锁定学生行，重新检查账号存在、启用、无需强制改密且仍为 STUDENT，再保存 PENDING；与账号停用、删除共用学生行锁，不沿用事务外权限快照。任何状态的手册记录均是学生删除保护引用，仅有手册历史也须停用并保留历史，不能物理删除。预留 10 分钟，原稿确认前不可领取或下载。确认回执不明不得触发原稿补偿删除，后续操作以重读的持久状态为准。只有确认尚未发布、未被领取的失败上传才允许补偿删除。
 
-标记文档下载只对 `original_available=true`、状态 `SUCCESS` 且结果非空的记录开放。服务从 COS 读取原稿，验证存储大小、实际字节数和 SHA-256 与记录一致，再在受控临时目录中生成，不持久化标记文件或改变原稿、结果和检查状态。失败/排队/处理中、缺少原稿或缺少结果时返回 409 `FILE_NOT_AVAILABLE`。生成文档只包含 FAIL 的批注；优先按解析位置锚定，语义位置（如“任务书 / 论文题目”）仅在材料范围内唯一匹配到原文段落时才锚定；无法唯一匹配时使用正文末尾的零宽锚点，并在批注文字中标明“文档级批注”，不高亮无关原文。没有 FAIL 时返回原 DOCX 的副本。
+下载批注后的手册只对 `original_available=true`、状态 `SUCCESS` 且结果非空的记录开放。服务从 COS 读取原稿，验证存储大小、实际字节数和 SHA-256 与记录一致，再在受控临时目录中生成，不持久化衍生文件或改变原稿、结果和检查状态。失败/排队/处理中、缺少原稿或缺少结果时返回 409 `FILE_NOT_AVAILABLE`。生成文档只包含 FAIL 的 Word 批注；优先按解析位置锚定，语义位置（如“任务书 / 论文题目”）仅在材料范围内唯一匹配到原文段落时才锚定；无法唯一匹配时使用正文末尾的零宽锚点，并在批注文字中标明“文档级批注”，不高亮无关原文。没有 FAIL 时返回原 DOCX 的副本。按钮和附件名使用“批注后的手册”；API 字段与路径沿用现有 `canDownloadMarked`、`/marked`。
 
-标记文档生成一次最多运行 1 个请求，不排队；满载时立即返回 503 `MARKED_GENERATION_BUSY`。原稿读取、复制和 DOCX 生成分别受各自阶段预算约束；COS 读取遵循其 5 分钟请求预算，本地复制和 DOCX 生成各最多 2 分钟，但目前没有额外的端到端请求 deadline。生成或结果超过 50 MiB 返回 503 `MARKED_DOWNLOAD_FAILED`；来源读取故障返回 `STORAGE_UNAVAILABLE`，原稿大小/哈希不符返回 `ORIGINAL_INTEGRITY_FAILED`，生成达到时限返回 `MARKED_GENERATION_TIMEOUT`。返回流关闭后清理临时目录并释放并发槽；关闭操作必须幂等。
+批注后手册生成一次最多运行 1 个请求，不排队；满载时立即返回 503 `MARKED_GENERATION_BUSY`。原稿读取、复制和 DOCX 生成分别受各自阶段预算约束；COS 读取遵循其 5 分钟请求预算，本地复制和 DOCX 生成各最多 2 分钟，但目前没有额外的端到端请求 deadline。生成或结果超过 50 MiB 返回 503 `MARKED_DOWNLOAD_FAILED`；来源读取故障返回 `STORAGE_UNAVAILABLE`，原稿大小/哈希不符返回 `ORIGINAL_INTEGRITY_FAILED`，生成达到时限返回 `MARKED_GENERATION_TIMEOUT`。返回流关闭后清理临时目录并释放并发槽；关闭操作必须幂等。
 
 扩展 COS 清理仅允许明确的 `handbooks/<uuid>/` 前缀，不放开根路径或任意前缀。手册独立表不参与论文提交次数、最近成功论文、论文问题数或教师论文统计。迁移采用新增表，回滚不自动删除用户原稿和结果。
 
@@ -98,7 +98,7 @@ succeed 抛异常不能证明回滚：先重读数据库，已 SUCCESS、新 att
 
 学生入口 `/student/handbooks`，详情 `/handbooks/:id`，教师从现有学生详情进入。独立 Query 键和 URL 分页，queryFn 传 AbortSignal；只在排队、处理中轮询。离页或身份切换后的迟到上传响应不能导航或写入旧身份缓存；401/403/404 隐藏已缓存内容。
 
-只展示两项材料；`SUCCESS` 显示处理完成，总结论单独显示。异常 DTO 应显示结果不可用，不保留部分结果冒充完整。原稿和标记文档下载分别跟随 `canDownloadOriginal`、`canDownloadMarked`，下载错误保留可恢复反馈。不得出现其他七项材料、报告按钮或“本版本未检查”产品提示。
+只展示两项材料；`SUCCESS` 显示处理完成，总结论单独显示。异常 DTO 应显示结果不可用，不保留部分结果冒充完整。原稿和批注后手册下载分别跟随 `canDownloadOriginal`、`canDownloadMarked`，下载错误保留可恢复反馈。不得出现其他七项材料、报告按钮或“本版本未检查”产品提示。
 
 ## 4. 校验与错误矩阵
 
@@ -110,9 +110,9 @@ succeed 抛异常不能证明回滚：先重读数据库，已 SUCCESS、新 att
 | 上传校验发现损坏/危险 DOCX | 400 INVALID_DOCX；取消校验为 503 VALIDATION_TIMEOUT，本地保存 IO 失败为 503 UPLOAD_UNAVAILABLE。 |
 | COS 上传失败 | 503 STORAGE_UNAVAILABLE；先尝试持久化失败，只有补偿状态确认后才删除精确前缀。 |
 | 原稿未确认就下载；上传确认已过期 | 409 FILE_NOT_AVAILABLE / UPLOAD_EXPIRED；已确认的过期原稿仍保留。 |
-| 标记文档尚无 SUCCESS 结果、原稿不可用或结果缺失 | 409 FILE_NOT_AVAILABLE；不得生成或下载。 |
-| 标记下载时 COS 读取失败、原稿大小或哈希不符 | 503 STORAGE_UNAVAILABLE / ORIGINAL_INTEGRITY_FAILED；不改检查状态或原稿。 |
-| 标记生成超时、并发槽已满、DOCX 生成失败或超过 50 MiB | 503 MARKED_GENERATION_TIMEOUT / MARKED_GENERATION_BUSY / MARKED_DOWNLOAD_FAILED；清理临时文件并允许稍后重试。 |
+| 批注后的手册尚无 SUCCESS 结果、原稿不可用或结果缺失 | 409 FILE_NOT_AVAILABLE；不得生成或下载。 |
+| 批注后手册下载时 COS 读取失败、原稿大小或哈希不符 | 503 STORAGE_UNAVAILABLE / ORIGINAL_INTEGRITY_FAILED；不改检查状态或原稿。 |
+| 批注后手册生成超时、并发槽已满、DOCX 生成失败或超过 50 MiB | 503 MARKED_GENERATION_TIMEOUT / MARKED_GENERATION_BUSY / MARKED_DOWNLOAD_FAILED；清理临时文件并允许稍后重试。 |
 | Worker 实际原稿大小或哈希不符、超限 | ORIGINAL_INTEGRITY_FAILED，不重试，不调用解析器。 |
 | Worker 无效 DOCX | INVALID_DOCX，不重试，原稿保留。 |
 | 解析超时/中断；唯一线程仍被占用 | INSPECTION_TIMEOUT / INSPECTION_BUSY，可重试，仍受最多 3 次限制。 |
@@ -138,7 +138,7 @@ succeed 抛异常不能证明回滚：先重读数据库，已 SUCCESS、新 att
 - `HandbookInspectionTest`：原稿确认前不可领取；30 秒重试、最多 3 次、租约边界、终态结果不可覆盖、失败原稿仍可下载。
 - `HandbookWorkerTest`：实际大小和哈希、忽略错误 Content-Length、无效 DOCX 不重试；预中断不读 COS 且标志保留；忽略中断的解析器先超时后 BUSY、无第二解析线程；提交回执不明的四种重读分支、原稿保留、临时文件清理。
 - `HandbookInspectorTest`：真实结构、标题变体、目录排除、缺失/重复、表内结构及不确定证据，不把样本个人信息固化为规则。
-- `HandbookServiceTest`：安全上传、预留锁内账号删除/停用/强制改密/角色变化拒绝且不写历史或 COS、实际流上限、精确补偿前缀、未知提交回执不删原稿、本人/当前导师授权、排队下载前撤权、标记文档可用状态/原稿完整性/失败恢复/流关闭清理与幂等性，以及分页边界。
+- `HandbookServiceTest`：安全上传、预留锁内账号删除/停用/强制改密/角色变化拒绝且不写历史或 COS、实际流上限、精确补偿前缀、未知提交回执不删原稿、本人/当前导师授权、排队下载前撤权、批注后手册可用状态/原稿完整性/失败恢复/流关闭清理与幂等性，以及分页边界。
 - `HandbookPersistenceIntegrationTest`：真实 PostgreSQL/Flyway V8、JSONB 往返、数据库约束、微秒令牌与过期 attempt 拒绝、关系变更后的历史/详情/下载授权；替身不能代替行锁/数据库验收。
 - `frontend/src/features/handbooks/{HandbookPages,HandbookFlows}.test.tsx`、`handbook-state.test.ts`：上传/轮询/完成/失败后重传、仅两项、异常 DTO、401/403/404 隐藏缓存、身份切换迟到响应不能导航或污染缓存。
 - 配置边界必须断言默认 PT10M 合法、null/不大于 PT8M 拒绝；发布需另验真实样本、数据库、COS 和浏览器关键路径。API 替身浏览器验证只证明前端行为，不代表真实 PostgreSQL/COS 已验收。测试执行结果归任务验证记录，不由本规范宣称通过。

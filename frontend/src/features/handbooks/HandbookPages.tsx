@@ -409,11 +409,11 @@ export function HandbookDetailPage() {
                   onClick={() => {
                     if (markedDownloadLock.current || markedDownload.isPending) return
                     markedDownloadLock.current = true
-                    const fallbackName = `${data.originalFilename.replace(/\.docx$/i, '')}_标记.docx`
+                    const fallbackName = `${data.originalFilename.replace(/\.docx$/i, '')}_批注后.docx`
                     markedDownload.mutate(fallbackName)
                   }}
                 >
-                  下载标记文档
+                  下载批注后的手册
                 </Button>
                 <ApiAlert error={markedDownload.error} />
               </Space>

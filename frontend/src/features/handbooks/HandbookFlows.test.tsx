@@ -49,7 +49,7 @@ function setup(path: string) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
-it('成功记录可下载标记文档，失败可重试且处理中不会重复请求', async () => {
+it('成功记录可下载批注后的手册，失败可重试且处理中不会重复请求', async () => {
   const browser = userEvent.setup()
   const markedInspection = { ...inspection, status: 'SUCCESS', canDownloadMarked: true }
   let resolveMarked: ((response: Response) => void) | undefined
@@ -63,7 +63,10 @@ it('成功记录可下载标记文档，失败可重试且处理中不会重复�
         return new Response(
           JSON.stringify({
             data: null,
-            error: { code: 'MARKED_DOWNLOAD_FAILED', message: '标记文档生成暂时失败' },
+            error: {
+              code: 'MARKED_DOWNLOAD_FAILED',
+              message: '批注后的手册暂时无法生成，请稍后重试',
+            },
           }),
           { status: 503 },
         )
@@ -89,9 +92,9 @@ it('成功记录可下载标记文档，失败可重试且处理中不会重复�
   vi.stubGlobal('fetch', fetcher)
 
   setup('/handbooks/h1')
-  const button = await screen.findByRole('button', { name: '下载标记文档' })
+  const button = await screen.findByRole('button', { name: '下载批注后的手册' })
   await browser.click(button)
-  expect(await screen.findByText('标记文档生成暂时失败')).toBeInTheDocument()
+  expect(await screen.findByText('批注后的手册暂时无法生成，请稍后重试')).toBeInTheDocument()
   expect(markedRequests).toBe(1)
 
   await browser.click(button)
@@ -103,11 +106,11 @@ it('成功记录可下载标记文档，失败可重试且处理中不会重复�
     resolveMarked?.(new Response(new TextEncoder().encode('marked-docx')))
   })
   await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
-  expect(downloadedFilename).toBe('手册_标记.docx')
+  expect(downloadedFilename).toBe('手册_批注后.docx')
   expect(fetcher).toHaveBeenCalledWith('/api/handbook-inspections/h1/marked', expect.anything())
 })
 
-it('处理中和失败记录不显示标记文档下载入口', async () => {
+it('处理中和失败记录不显示批注后手册下载入口', async () => {
   const browser = userEvent.setup()
   let currentInspection = { ...inspection, canDownloadMarked: false }
   vi.stubGlobal(
@@ -121,17 +124,17 @@ it('处理中和失败记录不显示标记文档下载入口', async () => {
 
   setup('/handbooks/h1')
   expect(await screen.findByRole('button', { name: '刷新手册状态' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '下载标记文档' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '下载批注后的手册' })).not.toBeInTheDocument()
 
   currentInspection = { ...currentInspection, status: 'FAILED', errorMessage: 'handbook failed' }
   await browser.click(screen.getByRole('button', { name: '刷新手册状态' }))
   expect(await screen.findByText('handbook failed')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '下载标记文档' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '下载批注后的手册' })).not.toBeInTheDocument()
 
   currentInspection = { ...currentInspection, canDownloadMarked: true }
   await browser.click(screen.getByRole('button', { name: '刷新手册状态' }))
   expect(await screen.findByText('handbook failed')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '下载标记文档' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '下载批注后的手册' })).not.toBeInTheDocument()
 })
 
 it('技术失败仍按后端能力提供原稿，下载失败有反馈，学生可重新上传', async () => {

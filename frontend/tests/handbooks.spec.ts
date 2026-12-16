@@ -164,7 +164,10 @@ async function installApi(
         markedDownloads++
         return route.fulfill({
           contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          headers: { 'Content-Disposition': "attachment; filename*=UTF-8''marked-docx.docx" },
+          headers: {
+            'Content-Disposition':
+              "attachment; filename*=UTF-8''handbook_%E6%89%B9%E6%B3%A8%E5%90%8E.docx",
+          },
           body: 'marked-docx-fixture',
         })
       }
@@ -290,23 +293,23 @@ test('教师通过学生详情查看两项结果，无上传入口', async ({ pa
   expect(api.unknown).toEqual([])
 })
 
-test('成功记录详情可下载标记文档并使用服务端文件名', async ({ page }) => {
+test('成功记录详情可下载批注后的手册并使用服务端文件名', async ({ page }) => {
   const api = await installApi(page)
   await page.goto('/handbooks/h1')
   await expect(page.getByRole('heading', { name: '手册检查详情' })).toBeVisible()
   const download = page.waitForEvent('download')
-  await page.getByRole('button', { name: '下载标记文档' }).click()
-  expect((await download).suggestedFilename()).toBe('marked-docx.docx')
+  await page.getByRole('button', { name: '下载批注后的手册' }).click()
+  expect((await download).suggestedFilename()).toBe('handbook_批注后.docx')
   expect(api.markedDownloads()).toBe(1)
   expect(api.unknown).toEqual([])
 })
 
-test('成功记录 canDownloadMarked 为 false 时隐藏标记文档下载', async ({ page }) => {
+test('成功记录 canDownloadMarked 为 false 时隐藏批注后手册下载', async ({ page }) => {
   await installApi(page, { canDownloadMarked: false })
   await page.goto('/handbooks/h1')
   await expect(page.getByRole('heading', { name: '手册检查详情' })).toBeVisible()
   await expect(page.getByRole('button', { name: '下载原始手册' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '下载标记文档' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '下载批注后的手册' })).toHaveCount(0)
 })
 
 test('技术失败可以重新上传且保留原稿，403不展示详情', async ({ page }) => {
@@ -315,7 +318,7 @@ test('技术失败可以重新上传且保留原稿，403不展示详情', async
   await expect(page.getByText('文件结构无法解析，请重新上传手册。')).toBeVisible()
   await expect(page.getByRole('link', { name: '重新上传手册' })).toBeVisible()
   await expect(page.getByRole('button', { name: '下载原始手册' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '下载标记文档' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '下载批注后的手册' })).toHaveCount(0)
   await expect(page.getByRole('article')).toHaveCount(0)
   const denied = await page.context().newPage()
   await installApi(denied, { forbidden: true })

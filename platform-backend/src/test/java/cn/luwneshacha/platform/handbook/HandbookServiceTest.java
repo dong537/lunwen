@@ -316,7 +316,7 @@ class HandbookServiceTest {
     assertEquals(0,storage.closes);
     assertEquals("private, no-store",response.getHeaders().getCacheControl());
     assertEquals(HandbookFiles.DOCX,response.getHeaders().getContentType().toString());
-    assertEquals("handbook_标记.docx",ContentDisposition.parse(
+    assertEquals("handbook_批注后.docx",ContentDisposition.parse(
         response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION)).getFilename());
     var output=new ByteArrayOutputStream();Objects.requireNonNull(response.getBody()).writeTo(output);
     assertArrayEquals(original,output.toByteArray());
