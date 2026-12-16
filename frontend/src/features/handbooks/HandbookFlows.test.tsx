@@ -100,7 +100,7 @@ it('成功记录可下载标记文档，失败可重试且处理中不会重复�
   expect(markedRequests).toBe(2)
 
   await act(async () => {
-    resolveMarked?.(new Response(new Blob(['marked-docx'])))
+    resolveMarked?.(new Response(new TextEncoder().encode('marked-docx')))
   })
   await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
   expect(downloadedFilename).toBe('手册_标记.docx')
