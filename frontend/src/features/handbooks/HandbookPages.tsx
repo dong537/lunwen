@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
@@ -28,14 +28,8 @@ import { ApiAlert, CenterSpin, PageHeader, useDocumentTitle } from '../../shared
 import { formatSize, formatTime, validateFile } from '../../shared/files'
 import { useSession } from '../auth/session'
 import { handbookApi } from './api'
-import type { HandbookInspection, HandbookMaterial, HandbookResult } from './contracts'
-import {
-  checkedMaterials,
-  materialNames,
-  needsPolling,
-  outcomeText,
-  statusText,
-} from './handbook-state'
+import type { HandbookInspection, HandbookResult } from './contracts'
+import { checkedMaterials, needsPolling, outcomeText, statusText } from './handbook-state'
 import './handbooks.css'
 
 export function HandbookUploadForm() {
@@ -284,22 +278,6 @@ export function HandbookList({ studentId }: { studentId?: string }) {
   )
 }
 
-function materialOutcome(material: HandbookMaterial): string {
-  if (material.recognition === 'NOT_FOUND') return '未能识别材料'
-  if (material.recognition === 'AMBIGUOUS') return '材料范围无法确定'
-  if (material.coverage !== 'CHECKED') return '检查未完成'
-  if (material.problemCount) return `发现 ${material.problemCount} 个问题`
-  if (material.issues.some((issue) => issue.status === 'REVIEW')) return '部分内容无法确认'
-  return '未发现问题'
-}
-
-const issueStatus = {
-  PASS: '符合要求',
-  FAIL: '发现问题',
-  REVIEW: '无法确认',
-  NOT_APPLICABLE: '不适用',
-}
-
 export function HandbookResults({ result }: { result: HandbookResult | null }) {
   const materials = checkedMaterials(result)
   return (
@@ -307,43 +285,7 @@ export function HandbookResults({ result }: { result: HandbookResult | null }) {
       <PageHeader title={outcomeText(result)} />
       {!materials ? (
         <Alert type="error" showIcon title="检查结果暂时无法读取，请刷新状态后再查看。" />
-      ) : (
-        <Space orientation="vertical" size={16} style={{ display: 'flex' }}>
-          {materials.map((material) => (
-            <Card
-              role="article"
-              size="small"
-              title={
-                <Typography.Title level={3} style={{ margin: 0, fontSize: 16 }}>
-                  {materialNames[material.type]}
-                </Typography.Title>
-              }
-              key={material.type}
-            >
-              <Typography.Paragraph strong>{materialOutcome(material)}</Typography.Paragraph>
-              {material.issues.length > 0 && (
-                <ul className="handbook-issues">
-                  {material.issues.map((issue, index) => (
-                    <li key={`${issue.ruleCode}-${index}`}>
-                      <Typography.Text strong>{issue.ruleName}</Typography.Text>
-                      <Typography.Text type="secondary">
-                        {' '}
-                        · {issueStatus[issue.status]}
-                      </Typography.Text>
-                      <Typography.Paragraph style={{ marginBottom: 0 }}>
-                        {issue.message}
-                      </Typography.Paragraph>
-                      {issue.location && (
-                        <Typography.Text type="secondary">位置：{issue.location}</Typography.Text>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-          ))}
-        </Space>
-      )}
+      ) : null}
     </section>
   )
 }
@@ -371,6 +313,14 @@ export function HandbookDetailPage() {
   const fileDownload = useMutation({
     mutationFn: (name: string) =>
       download(`/handbook-inspections/${encodeURIComponent(id)}/original`, name),
+  })
+  const markedDownloadLock = useRef(false)
+  const markedDownload = useMutation({
+    mutationFn: (name: string) =>
+      download(`/handbook-inspections/${encodeURIComponent(id)}/marked`, name),
+    onSettled: () => {
+      markedDownloadLock.current = false
+    },
   })
   useDocumentTitle('手册检查详情')
   const data = blocksCachedData(detail.error) ? undefined : detail.data
@@ -448,6 +398,24 @@ export function HandbookDetailPage() {
                   下载原始手册
                 </Button>
                 <ApiAlert error={fileDownload.error} />
+              </Space>
+            )}
+            {data.status === 'SUCCESS' && data.canDownloadMarked && (
+              <Space orientation="vertical" style={{ display: 'flex', marginTop: 16 }}>
+                <Button
+                  icon={<DownloadOutlined aria-hidden="true" />}
+                  loading={markedDownload.isPending}
+                  disabled={markedDownload.isPending}
+                  onClick={() => {
+                    if (markedDownloadLock.current || markedDownload.isPending) return
+                    markedDownloadLock.current = true
+                    const fallbackName = `${data.originalFilename.replace(/\.docx$/i, '')}_标记.docx`
+                    markedDownload.mutate(fallbackName)
+                  }}
+                >
+                  下载标记文档
+                </Button>
+                <ApiAlert error={markedDownload.error} />
               </Space>
             )}
           </Card>

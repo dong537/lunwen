@@ -8,7 +8,11 @@ import java.io.*;
 import java.nio.file.*;
 import java.time.*;
 import java.util.*;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.*;
 import org.springframework.data.domain.*;
 import org.springframework.http.HttpStatus;
@@ -24,10 +28,13 @@ public class HandbookService {
   private final UserRepository users;
   private final ObjectStorage storage;
   private final HandbookInspector inspector;
+  private final HandbookMarkedDocument markedDocument;
+  private final Semaphore markedGenerationSlots=new Semaphore(1);
   private final TransactionTemplate transaction;
   public HandbookService(HandbookInspectionRepository inspections,UserRepository users,ObjectStorage storage,
-      HandbookInspector inspector,PlatformTransactionManager manager) {
+      HandbookInspector inspector,HandbookMarkedDocument markedDocument,PlatformTransactionManager manager) {
     this.inspections=inspections;this.users=users;this.storage=storage;this.inspector=inspector;
+    this.markedDocument=markedDocument;
     transaction=new TransactionTemplate(manager);
   }
   public static final class DownloadPlan {
@@ -103,6 +110,100 @@ public class HandbookService {
     var item=authorized(user,plan.id);downloadable(item);
     try{return storage.get(item.getStorageDirectory()+"/original.docx");}
     catch(IOException error){log.warn("handbook_download_failed inspection={}",plan.id,error);throw unavailable("STORAGE_UNAVAILABLE","原稿暂时无法下载，请稍后重试");}
+  }
+  public DownloadPlan prepareMarkedDownload(CurrentUser current,UUID id) {
+    User user=actor(current);var item=authorized(user,id);markedDownloadable(item);
+    String filename=item.getOriginalFilename();
+    filename=filename.substring(0,filename.length()-5)+"_标记.docx";
+    return new DownloadPlan(id,current,filename,PasswordHasher.fingerprint(user.getPasswordHash()));
+  }
+  public ObjectStorage.StoredObject openMarkedDownload(DownloadPlan plan) {
+    User user=actor(plan.current);
+    checkPassword(user,plan);
+    HandbookInspection item=authorized(user,plan.id);markedDownloadable(item);
+    if(!markedGenerationSlots.tryAcquire())
+      throw unavailable("MARKED_GENERATION_BUSY","当前标记文档生成请求较多，请稍后重试");
+    Path directory=null;boolean transferred=false;
+    try {
+      directory=Files.createTempDirectory("handbook-marked-");
+      Path original=directory.resolve("original.docx"),marked=directory.resolve("marked.docx");
+      ObjectStorage.StoredObject source;
+      try {source=storage.get(item.getStorageDirectory()+"/original.docx");}
+      catch(IOException error) {
+        log.warn("handbook_marked_source_read_failed inspection={}",plan.id,error);
+        throw unavailable("STORAGE_UNAVAILABLE","原稿暂时无法读取，请稍后重试");
+      }
+      HandbookFiles.Evidence evidence;
+      try(source) {
+        evidence=HandbookFiles.save(source.stream(),original,Duration.ofMinutes(2));
+        if(source.size()!=item.getFileSize() || evidence.size()!=item.getFileSize() ||
+            !MessageDigest.isEqual(HexFormat.of().parseHex(evidence.sha256()),HexFormat.of().parseHex(item.getOriginalSha256())))
+          throw unavailable("ORIGINAL_INTEGRITY_FAILED","原稿校验失败，无法生成标记文档");
+      } catch(HandbookFiles.TooLarge error) {
+        throw unavailable("ORIGINAL_INTEGRITY_FAILED","原稿校验失败，无法生成标记文档");
+      } catch(CancellationException error) {
+        log.warn("handbook_marked_source_copy_interrupted inspection={}",plan.id,error);
+        throw unavailable("MARKED_GENERATION_TIMEOUT","标记文档生成超时，请稍后重试");
+      } catch(IOException error) {
+        log.warn("handbook_marked_source_copy_failed inspection={}",plan.id,error);
+        throw unavailable("STORAGE_UNAVAILABLE","原稿暂时无法读取，请稍后重试");
+      }
+      try {markedDocument.generate(original,marked,item.getResult());}
+      catch(CancellationException error) {
+        log.warn("handbook_marked_generation_timeout inspection={}",plan.id,error);
+        throw unavailable("MARKED_GENERATION_TIMEOUT","标记文档生成超时，请稍后重试");
+      } catch(IOException|HandbookDocumentException error) {
+        log.warn("handbook_marked_generation_failed inspection={}",plan.id,error);
+        throw unavailable("MARKED_DOWNLOAD_FAILED","标记文档暂时无法生成，请稍后重试");
+      }
+      user=actor(plan.current);checkPassword(user,plan);
+      item=authorized(user,plan.id);markedDownloadable(item);
+      long size=Files.size(marked);
+      if(size>HandbookFiles.MAX_BYTES) throw unavailable("MARKED_DOWNLOAD_FAILED","标记文档超过下载大小限制");
+      InputStream stream=Files.newInputStream(marked);
+      Path ownedDirectory=directory;
+      AtomicBoolean released=new AtomicBoolean();
+      InputStream cleanupStream=new FilterInputStream(stream) {
+        @Override public void close() throws IOException {
+          if(!released.compareAndSet(false,true)) return;
+          IOException failure=null;
+          try {super.close();} catch(IOException error) {failure=error;}
+          try {
+            deleteMarkedDirectory(ownedDirectory);
+          } catch(RuntimeException error) {
+            if(failure!=null) error.addSuppressed(failure);
+            throw error;
+          } finally {
+            markedGenerationSlots.release();
+          }
+          if(failure!=null) throw failure;
+        }
+      };
+      transferred=true;
+      return new ObjectStorage.StoredObject(cleanupStream,size);
+    } catch(ApiException error) {
+      throw error;
+    } catch(IOException error) {
+      log.warn("handbook_marked_local_failure inspection={}",plan.id,error);
+      throw unavailable("MARKED_DOWNLOAD_FAILED","标记文档暂时无法生成，请稍后重试");
+    } finally {
+      if(directory!=null && !transferred) deleteMarkedDirectory(directory);
+      if(!transferred) markedGenerationSlots.release();
+    }
+  }
+  private static void checkPassword(User user,DownloadPlan plan) {
+    if(!PasswordHasher.fingerprint(user.getPasswordHash()).equals(plan.passwordFingerprint))
+      throw new ApiException(HttpStatus.UNAUTHORIZED,"SESSION_EXPIRED","登录已失效，请重新登录");
+  }
+  private static void markedDownloadable(HandbookInspection item) {
+    if(!item.isOriginalAvailable() || item.getStatus()!=HandbookStatus.SUCCESS || item.getResult()==null)
+      throw new ApiException(HttpStatus.CONFLICT,"FILE_NOT_AVAILABLE","检查结果尚未完成，标记文档暂不可下载");
+  }
+  private static void deleteMarkedDirectory(Path directory) {
+    try {
+      try(var files=Files.list(directory)) {for(Path file:files.toList()) Files.deleteIfExists(file);}
+      Files.deleteIfExists(directory);
+    } catch(IOException error) {log.error("handbook_marked_temp_cleanup_failed",error);}
   }
   private PageResponse<HandbookInspectionView> page(long studentId,int page,int size) {
     if(page<1 || size<1 || size>100) throw bad("INVALID_PAGE","页码须大于0，每页数量为1至100");

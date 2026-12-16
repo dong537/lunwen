@@ -27,6 +27,7 @@ export interface HandbookInspection {
   id: string
   studentId: string
   canDownloadOriginal: boolean
+  canDownloadMarked: boolean
   originalFilename: string
   fileSize: number
   sha256: string

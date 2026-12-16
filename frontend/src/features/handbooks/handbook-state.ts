@@ -101,12 +101,5 @@ export function checkedMaterials(result: HandbookResult | null): HandbookMateria
 export function outcomeText(result: HandbookResult | null): string {
   const materials = checkedMaterials(result)
   if (!result || !materials) return '检查结果暂不可用'
-  if (
-    result.overall === 'INCOMPLETE' ||
-    materials.some((item) => item.recognition !== 'FOUND' || item.coverage !== 'CHECKED')
-  )
-    return '检查不完整'
-  if (result.overall === 'HAS_ISSUES') return `发现 ${result.problemCount} 个问题`
-  if (result.reviewCount > 0) return `未发现明确问题，${result.reviewCount} 项无法确认`
-  return '任务书和开题报告未发现问题'
+  return result.problemCount > 0 ? `发现 ${result.problemCount} 个错误` : '0 个错误'
 }

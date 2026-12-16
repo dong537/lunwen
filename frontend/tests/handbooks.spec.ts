@@ -15,8 +15,8 @@ const longName = '合订手册与任务书开题报告'.repeat(7) + '.docx'
 const result = {
   schemaVersion: '1.0',
   rulesetVersion: 'handbook-2026-12-v1',
-  overall: 'INCOMPLETE',
-  problemCount: 0,
+  overall: 'HAS_ISSUES',
+  problemCount: 1,
   reviewCount: 1,
   materials: [
     {
@@ -24,13 +24,13 @@ const result = {
       name: '任务书',
       recognition: 'FOUND',
       coverage: 'CHECKED',
-      problemCount: 0,
+      problemCount: 1,
       issues: [
         {
           ruleCode: 'TASK-TITLE',
           ruleName: '论文题目',
-          status: 'PASS',
-          message: '已识别论文题目',
+          status: 'FAIL',
+          message: '论文题目与要求不一致',
           location: '任务书题目栏',
         },
       ],
@@ -38,9 +38,9 @@ const result = {
     {
       type: 'PROPOSAL',
       name: '开题报告',
-      recognition: 'AMBIGUOUS',
-      coverage: 'UNAVAILABLE',
-      problemCount: null,
+      recognition: 'FOUND',
+      coverage: 'CHECKED',
+      problemCount: 0,
       issues: [
         {
           ruleCode: 'PROPOSAL-RECOGNITION',
@@ -61,6 +61,7 @@ const inspection = {
   sha256: 'a'.repeat(64),
   status: 'SUCCESS',
   canDownloadOriginal: true,
+  canDownloadMarked: true,
   createdAt: '2026-12-02T02:00:00Z',
   startedAt: null,
   completedAt: '2026-12-02T02:01:00Z',
@@ -71,10 +72,17 @@ const inspection = {
 
 async function installApi(
   page: Page,
-  options: { role?: string; upload?: boolean; failed?: boolean; forbidden?: boolean } = {},
+  options: {
+    role?: string
+    upload?: boolean
+    failed?: boolean
+    forbidden?: boolean
+    canDownloadMarked?: boolean
+  } = {},
 ) {
   let details = 0
   let uploads = 0
+  let markedDownloads = 0
   const unknown: string[] = []
   await page.route(
     (url) => url.pathname.startsWith('/api/'),
@@ -97,7 +105,13 @@ async function installApi(
       if (path === '/api/handbook-inspections' && request.method() === 'POST') {
         uploads++
         expect(request.headers()['content-type']).toContain('multipart/form-data')
-        return respond({ ...inspection, status: 'PENDING', result: null, completedAt: null })
+        return respond({
+          ...inspection,
+          status: 'PENDING',
+          canDownloadMarked: false,
+          result: null,
+          completedAt: null,
+        })
       }
       if (path === '/api/handbook-inspections')
         return respond({
@@ -121,13 +135,23 @@ async function installApi(
           return respond({
             ...inspection,
             status: 'FAILED',
+            canDownloadMarked: false,
             result: null,
             errorMessage: '文件结构无法解析，请重新上传手册。',
           })
         return respond(
           options.upload && details === 1
-            ? { ...inspection, status: 'PROCESSING', result: null, completedAt: null }
-            : inspection,
+            ? {
+                ...inspection,
+                status: 'PROCESSING',
+                canDownloadMarked: false,
+                result: null,
+                completedAt: null,
+              }
+            : {
+                ...inspection,
+                canDownloadMarked: options.canDownloadMarked ?? inspection.canDownloadMarked,
+              },
         )
       }
       if (path === '/api/handbook-inspections/h1/original')
@@ -136,6 +160,14 @@ async function installApi(
           headers: { 'Content-Disposition': "attachment; filename*=UTF-8''handbook.docx" },
           body: 'original-docx-fixture',
         })
+      if (path === '/api/handbook-inspections/h1/marked') {
+        markedDownloads++
+        return route.fulfill({
+          contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          headers: { 'Content-Disposition': "attachment; filename*=UTF-8''marked-docx.docx" },
+          body: 'marked-docx-fixture',
+        })
+      }
       if (path === '/api/teacher/students/3') return respond(student)
       if (path === '/api/teacher/students/3/submissions')
         return respond({ items: [], page: 1, size: 20, total: 0 })
@@ -152,7 +184,12 @@ async function installApi(
       })
     },
   )
-  return { details: () => details, uploads: () => uploads, unknown }
+  return {
+    details: () => details,
+    uploads: () => uploads,
+    markedDownloads: () => markedDownloads,
+    unknown,
+  }
 }
 
 test('学生上传到两项结果，终态停止轮询，支持原稿下载和长内容窄屏', async ({ page }, testInfo) => {
@@ -180,11 +217,11 @@ test('学生上传到两项结果，终态停止轮询，支持原稿下载和�
   await page.keyboard.press('Enter')
   await expect(page.getByText('正在检查', { exact: true })).toBeVisible()
   await page.clock.fastForward(3100)
-  await expect(page.getByRole('heading', { name: '检查不完整' })).toBeVisible()
-  await expect(page.getByRole('article')).toHaveCount(2)
-  await expect(page.getByRole('heading', { name: '任务书', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '开题报告', exact: true })).toBeVisible()
-  await expect(page.getByText(/本版本未检查|中期检查表|审核通过/)).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '发现 1 个错误' })).toBeVisible()
+  await expect(page.getByRole('article')).toHaveCount(0)
+  await expect(page.getByText('论文题目与要求不一致')).toHaveCount(0)
+  await expect(page.getByText('任务书题目栏')).toHaveCount(0)
+  await expect(page.getByText(/无法确认|待核验|REVIEW/)).toHaveCount(0)
   const completedGets = api.details()
   await page.clock.fastForward(10000)
   expect(api.details()).toBe(completedGets)
@@ -240,7 +277,7 @@ test('教师通过学生详情查看两项结果，无上传入口', async ({ pa
   const history = page.getByRole('region', { name: '手册检查记录', exact: true })
   await expect(history.getByText(longName)).toBeVisible()
   await history.getByRole('link', { name: `查看手册 ${longName}` }).click()
-  await expect(page.getByRole('heading', { name: '检查不完整' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '发现 1 个错误' })).toBeVisible()
   await expect(page.getByRole('link', { name: '返回手册记录' })).toHaveAttribute(
     'href',
     '/teacher/students/3',
@@ -253,12 +290,32 @@ test('教师通过学生详情查看两项结果，无上传入口', async ({ pa
   expect(api.unknown).toEqual([])
 })
 
+test('成功记录详情可下载标记文档并使用服务端文件名', async ({ page }) => {
+  const api = await installApi(page)
+  await page.goto('/handbooks/h1')
+  await expect(page.getByRole('heading', { name: '手册检查详情' })).toBeVisible()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '下载标记文档' }).click()
+  expect((await download).suggestedFilename()).toBe('marked-docx.docx')
+  expect(api.markedDownloads()).toBe(1)
+  expect(api.unknown).toEqual([])
+})
+
+test('成功记录 canDownloadMarked 为 false 时隐藏标记文档下载', async ({ page }) => {
+  await installApi(page, { canDownloadMarked: false })
+  await page.goto('/handbooks/h1')
+  await expect(page.getByRole('heading', { name: '手册检查详情' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '下载原始手册' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '下载标记文档' })).toHaveCount(0)
+})
+
 test('技术失败可以重新上传且保留原稿，403不展示详情', async ({ page }) => {
   await installApi(page, { failed: true })
   await page.goto('/handbooks/h1')
   await expect(page.getByText('文件结构无法解析，请重新上传手册。')).toBeVisible()
   await expect(page.getByRole('link', { name: '重新上传手册' })).toBeVisible()
   await expect(page.getByRole('button', { name: '下载原始手册' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '下载标记文档' })).toHaveCount(0)
   await expect(page.getByRole('article')).toHaveCount(0)
   const denied = await page.context().newPage()
   await installApi(denied, { forbidden: true })

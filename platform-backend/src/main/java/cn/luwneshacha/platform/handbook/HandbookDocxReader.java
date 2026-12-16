@@ -19,9 +19,18 @@ final class HandbookDocxReader {
   private static final long PACKAGE_LIMIT=200L*1024*1024;
   record Line(String text,String location,String row,String cell,boolean drawing,boolean unresolved) {}
   record Block(int index,boolean table,String text,String style,boolean tocField,List<Line> lines) {}
+  record ReadDocument(List<Block> blocks,Document document,Map<String,Element> anchors) {}
 
   List<Block> read(Path path) {
-    Budget budget=new Budget();
+    return readDocument(path).blocks();
+  }
+
+  ReadDocument readDocument(Path path) {
+    return readDocument(path,System.nanoTime()+java.time.Duration.ofMinutes(2).toNanos());
+  }
+
+  ReadDocument readDocument(Path path,long deadline) {
+    Budget budget=new Budget(deadline);
     try(var zip=new ZipFile(path.toFile())) {
       if(zip.size()>5000) throw invalid("文件包含过多部件");
       Set<String> names=new HashSet<>();
@@ -83,6 +92,7 @@ final class HandbookDocxReader {
       var bodies=children(root,"body",budget);
       if(bodies.size()!=1) throw invalid("文档正文结构异常");
       List<Block> result=new ArrayList<>();
+      Map<String,Element> anchors=new HashMap<>();
       var children=blocks(bodies.getFirst(),budget);
       int block=0;
       for(Element e:children) {
@@ -94,6 +104,7 @@ final class HandbookDocxReader {
           String instructions="";
           instructions=instructions(e,budget);
           String location="正文块 "+(block+1);
+          anchors.put(location,e);
           result.add(new Block(block,false,text(e),style,instructions.matches("(?is).*\\b(?:TOC|PAGEREF)\\b.*"),
               List.of(new Line(text(e),location,location,location,hasDrawing(e),unresolved(e)))));
         } else if(e.getLocalName().equals("tbl")) {
@@ -106,14 +117,14 @@ final class HandbookDocxReader {
               col++;
               String rowKey="正文块 "+(block+1)+"，表格第 "+row+" 行";
               String cellKey=rowKey+"第 "+col+" 格";
-              cellLines(tc,rowKey,cellKey,0,lines,budget);
+              cellLines(tc,rowKey,cellKey,0,lines,anchors,budget);
             }
           }
           result.add(new Block(block,true,text(e),"",false,List.copyOf(lines)));
         }
         block++;
       }
-      return List.copyOf(result);
+      return new ReadDocument(List.copyOf(result),doc,Map.copyOf(anchors));
     } catch(HandbookDocumentException|CancellationException error) { throw error; }
     catch(Exception error) { throw new HandbookDocumentException("无法读取 DOCX，请检查文件是否损坏或加密",error); }
   }
@@ -134,6 +145,19 @@ final class HandbookDocxReader {
     StringBuilder text=new StringBuilder();
     for(Node child=node.getFirstChild();child!=null;child=child.getNextSibling()) text.append(text(child));
     return text.toString();
+  }
+  static Document parseXml(byte[] bytes) {
+    return parseXml(bytes,System.nanoTime()+java.time.Duration.ofMinutes(2).toNanos());
+  }
+  static Document parseXml(byte[] bytes,long deadline) {
+    if(bytes==null || bytes.length>XML_LIMIT) throw invalid("文档 XML 部件超出安全大小");
+    try {
+      Budget budget=new Budget(deadline);
+      Document result=xml(bytes,budget);
+      checkDepth(result.getDocumentElement(),budget);
+      return result;
+    } catch(HandbookDocumentException|CancellationException error) {throw error;}
+    catch(Exception error) {throw new HandbookDocumentException("无法解析 DOCX XML 部件",error);}
   }
   private static Document xml(byte[] bytes,Budget budget) throws Exception {
     budget.check();
@@ -175,16 +199,19 @@ final class HandbookDocxReader {
       if(child instanceof Element element && unresolved(element)) return true;
     return false;
   }
-  private static int cellLines(Element parent,String rowKey,String cellKey,int paragraph,List<Line> lines,Budget budget) {
+  private static int cellLines(Element parent,String rowKey,String cellKey,int paragraph,List<Line> lines,
+      Map<String,Element> anchors,Budget budget) {
     for(Node child=parent.getFirstChild();child!=null;child=child.getNextSibling()) {
       budget.check();
       if(!(child instanceof Element e) || hidden(e)) continue;
       if(W.equals(e.getNamespaceURI()) && "p".equals(e.getLocalName())) {
         paragraph++;
-        lines.add(new Line(text(e),cellKey+"，第 "+paragraph+" 段",rowKey,cellKey,hasDrawing(e),unresolved(e)));
+        String location=cellKey+"，第 "+paragraph+" 段";
+        lines.add(new Line(text(e),location,rowKey,cellKey,hasDrawing(e),unresolved(e)));
+        anchors.put(location,e);
       } else if(MC.equals(e.getNamespaceURI()) || W.equals(e.getNamespaceURI()) && "tbl".equals(e.getLocalName())) {
         lines.add(new Line("",cellKey,rowKey,cellKey,false,true));
-      } else if(wrapper(e)) paragraph=cellLines(e,rowKey,cellKey,paragraph,lines,budget);
+      } else if(wrapper(e)) paragraph=cellLines(e,rowKey,cellKey,paragraph,lines,anchors,budget);
     }
     return paragraph;
   }
@@ -222,7 +249,8 @@ final class HandbookDocxReader {
     return W.equals(e.getNamespaceURI()) && Set.of("sdt","sdtContent","customXml","ins","moveTo").contains(e.getLocalName());
   }
   private static final class Budget {
-    private final long deadline=System.nanoTime()+java.time.Duration.ofMinutes(2).toNanos();
+    private final long deadline;
+    Budget(long deadline) {this.deadline=deadline;}
     void check() {
       if(Thread.currentThread().isInterrupted() || System.nanoTime()-deadline>=0)
         throw new CancellationException("手册解析已取消或超时");

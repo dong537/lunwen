@@ -31,4 +31,13 @@ public class HandbookController {
         .header(HttpHeaders.CACHE_CONTROL,"private, no-store")
         .header(HttpHeaders.CONTENT_DISPOSITION,ContentDisposition.attachment().filename(plan.filename(),StandardCharsets.UTF_8).build().toString()).body(body);
   }
+  @GetMapping("/handbook-inspections/{id}/marked")
+  public ResponseEntity<StreamingResponseBody> marked(@AuthenticationPrincipal CurrentUser user,@PathVariable UUID id){
+    var plan=service.prepareMarkedDownload(user,id);
+    StreamingResponseBody body=output->{try(var source=service.openMarkedDownload(plan)){source.stream().transferTo(output);}};
+    return ResponseEntity.ok().contentType(MediaType.parseMediaType(HandbookFiles.DOCX))
+        .header(HttpHeaders.CACHE_CONTROL,"private, no-store")
+        .header(HttpHeaders.CONTENT_DISPOSITION,ContentDisposition.attachment().filename(plan.filename(),StandardCharsets.UTF_8).build().toString())
+        .body(body);
+  }
 }

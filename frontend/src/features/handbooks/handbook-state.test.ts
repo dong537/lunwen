@@ -57,9 +57,9 @@ const incomplete: HandbookResult = {
   ],
 }
 
-it('技术完成与检查结论分开，不完整和无法确认均不能显示通过', () => {
+it('检查摘要只显示已核验的错误总数，不展示材料状态或无法确认数量', () => {
   expect(statusText('SUCCESS')).toBe('处理完成')
-  expect(outcomeText(incomplete)).toBe('检查不完整')
+  expect(outcomeText(incomplete)).toBe('0 个错误')
   expect(
     outcomeText({
       ...result,
@@ -80,8 +80,8 @@ it('技术完成与检查结论分开，不完整和无法确认均不能显示�
         result.materials[1],
       ],
     }),
-  ).toBe('未发现明确问题，1 项无法确认')
-  expect(outcomeText(result)).toBe('任务书和开题报告未发现问题')
+  ).toBe('0 个错误')
+  expect(outcomeText(result)).toBe('0 个错误')
 })
 
 it('固定且仅两个目标，缺项、重复、未知材料和缺少覆盖证据均不可显示零问题结论', () => {
@@ -96,7 +96,7 @@ it('固定且仅两个目标，缺项、重复、未知材料和缺少覆盖证�
     expect(checkedMaterials(invalid)).toBeNull()
     expect(outcomeText(invalid)).toBe('检查结果暂不可用')
   }
-  expect(outcomeText(incomplete)).toBe('检查不完整')
+  expect(outcomeText(incomplete)).toBe('0 个错误')
   expect(
     checkedMaterials({
       ...result,
@@ -144,7 +144,7 @@ it('拒绝问题计数、检查覆盖和总体结论相互矛盾的结果', () =
     problemCount: 1,
     materials: [{ ...result.materials[0], problemCount: 1, issues: [fail] }, result.materials[1]],
   }
-  expect(outcomeText(valid)).toBe('发现 1 个问题')
+  expect(outcomeText(valid)).toBe('发现 1 个错误')
 })
 
 it('仅排队和处理中轮询，终态及未知状态不轮询', () => {
@@ -231,7 +231,7 @@ it.each(['NOT_FOUND', 'AMBIGUOUS'] as const)('%s 的材料仅允许无法确认�
     ...incomplete,
     materials: [{ ...incomplete.materials[0], recognition }, incomplete.materials[1]],
   }
-  expect(outcomeText(valid)).toBe('检查不完整')
+  expect(outcomeText(valid)).toBe('0 个错误')
   for (const status of ['PASS', 'FAIL', 'NOT_APPLICABLE'] as const) {
     const invalid: HandbookResult = {
       ...valid,

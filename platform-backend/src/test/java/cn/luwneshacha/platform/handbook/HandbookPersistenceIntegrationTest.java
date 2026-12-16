@@ -189,7 +189,7 @@ class HandbookPersistenceIntegrationTest {
   @Test void currentDatabaseTeacherRelationshipControlsHistoryDetailsAndQueuedDownload() throws Exception {
     UUID id=reserve();confirm(id);
     var storage=new ReadBoundary();
-    var service=new HandbookService(inspections,users,storage,new HandbookInspector(),transactions);
+    var service=new HandbookService(inspections,users,storage,new HandbookInspector(),new HandbookMarkedDocument(),transactions);
     var previous=CurrentUser.from(teacher);
     assertEquals(id.toString(),service.detail(previous,id).id());
     assertEquals(1,service.studentHistory(previous,student.getId(),1,20).total());

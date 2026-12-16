@@ -9,6 +9,7 @@ import cn.luwneshacha.platform.auth.CurrentUser;
 import cn.luwneshacha.platform.common.ApiException;
 import cn.luwneshacha.platform.storage.ObjectStorage;
 import java.io.*;
+import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -17,6 +18,8 @@ import java.util.zip.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -31,7 +34,7 @@ class HandbookServiceTest {
   private final Map<Long,User> accounts=new HashMap<>();
   private final Storage storage=new Storage();
   private final Transactions transactions=new Transactions();
-  private final HandbookService service=new HandbookService(inspections,users,storage,new HandbookInspector(),transactions);
+  private final HandbookService service=new HandbookService(inspections,users,storage,new HandbookInspector(),new HandbookMarkedDocument(),transactions);
   private User student,teacher,otherStudent,otherTeacher,admin;
 
   @BeforeEach void setup() {
@@ -289,6 +292,208 @@ class HandbookServiceTest {
     assertEquals(HandbookStatus.PENDING,item.getStatus());assertTrue(item.isOriginalAvailable());
   }
 
+  @Test void markedDownloadIsAvailableOnlyForCompletedResultsWithAnOriginal() throws Exception {
+    var pending=record(student,true);
+    assertFalse(service.detail(actor(student),pending.getId()).canDownloadMarked());
+    assertApi(HttpStatus.CONFLICT,"FILE_NOT_AVAILABLE",()->service.prepareMarkedDownload(actor(student),pending.getId()));
+    pending.claim(Instant.now());
+    assertFalse(service.detail(actor(student),pending.getId()).canDownloadMarked());
+    pending.failAttempt("INVALID_DOCX","Cannot inspect",false,Instant.now());
+    assertFalse(service.detail(actor(student),pending.getId()).canDownloadMarked());
+    assertApi(HttpStatus.CONFLICT,"FILE_NOT_AVAILABLE",()->service.prepareMarkedDownload(actor(student),pending.getId()));
+    var success=completedRecord(student,docx());
+    assertTrue(service.detail(actor(student),success.getId()).canDownloadMarked());
+    ReflectionTestUtils.setField(success,"result",null);
+    assertFalse(service.detail(actor(student),success.getId()).canDownloadMarked());
+    assertApi(HttpStatus.CONFLICT,"FILE_NOT_AVAILABLE",()->service.prepareMarkedDownload(actor(student),success.getId()));
+  }
+
+  @Test void markedControllerDownloadsCompletedDocxWithPrivateAttachmentHeaders() throws Exception {
+    byte[] original=docx();var item=completedRecord(student,original);
+    Set<Path> tempBefore=markedTempDirectories();
+    var response=new HandbookController(service).marked(actor(student),item.getId());
+    assertEquals(0,storage.opens);
+    assertEquals(0,storage.closes);
+    assertEquals("private, no-store",response.getHeaders().getCacheControl());
+    assertEquals(HandbookFiles.DOCX,response.getHeaders().getContentType().toString());
+    assertEquals("handbook_标记.docx",ContentDisposition.parse(
+        response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION)).getFilename());
+    var output=new ByteArrayOutputStream();Objects.requireNonNull(response.getBody()).writeTo(output);
+    assertArrayEquals(original,output.toByteArray());
+    assertEquals(1,storage.opens);assertEquals(1,storage.closes);
+    assertEquals(tempBefore,markedTempDirectories());
+    assertArrayEquals(original,storage.objects.get(item.getStorageDirectory()+"/original.docx"));
+    assertEquals(HandbookStatus.SUCCESS,item.getStatus());
+  }
+
+  @Test void markedControllerFailsWhenResponseBodyRunsOnStorageReadFailure() throws Exception {
+    var item=completedRecord(student,docx());storage.failGet=true;
+    Set<Path> tempBefore=markedTempDirectories();
+    var response=new HandbookController(service).marked(actor(student),item.getId());
+    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"STORAGE_UNAVAILABLE",
+        ()->Objects.requireNonNull(response.getBody()).writeTo(new ByteArrayOutputStream()));
+    assertNotNull(response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION));
+    assertEquals(1,storage.opens);assertEquals(0,storage.closes);
+    assertEquals(tempBefore,markedTempDirectories());
+  }
+
+  @Test void markedControllerRechecksTeacherScopeWhenStreamingStarts() throws Exception {
+    var item=completedRecord(student,docx());Set<Path> tempBefore=markedTempDirectories();
+    var response=new HandbookController(service).marked(actor(teacher),item.getId());
+    student.updateProfile(student.getName(),student.getMajor(),otherTeacher.getId());
+    assertApi(HttpStatus.FORBIDDEN,"FORBIDDEN",
+        ()->Objects.requireNonNull(response.getBody()).writeTo(new ByteArrayOutputStream()));
+    assertNotNull(response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION));
+    assertEquals(0,storage.opens);
+    assertEquals(tempBefore,markedTempDirectories());
+  }
+
+  @Test void markedControllerDoesNotHoldGenerationResourcesIfAsyncBodyNeverRuns() throws Exception {
+    var item=completedRecord(student,docx());Set<Path> tempBefore=markedTempDirectories();
+    var response=new HandbookController(service).marked(actor(student),item.getId());
+    assertNotNull(response.getBody());
+    assertEquals(0,storage.opens);
+    assertEquals(tempBefore,markedTempDirectories());
+
+    var plan=service.prepareMarkedDownload(actor(student),item.getId());
+    ObjectStorage.StoredObject first=service.openMarkedDownload(plan);
+    try {
+      assertApi(HttpStatus.SERVICE_UNAVAILABLE,"MARKED_GENERATION_BUSY",()->service.openMarkedDownload(plan));
+    } finally {
+      first.stream().close();
+    }
+    try(ObjectStorage.StoredObject retried=service.openMarkedDownload(plan)) {
+      assertNotNull(retried.stream());
+    }
+    assertEquals(tempBefore,markedTempDirectories());
+  }
+
+  @Test void markedControllerClosesSourceAndCleansTempFilesWhenResponseWriteFails() throws Exception {
+    var item=completedRecord(student,docx());Set<Path> tempBefore=markedTempDirectories();
+    var response=new HandbookController(service).marked(actor(student),item.getId());
+    OutputStream interrupted=new OutputStream() {
+      @Override public void write(int value) throws IOException {throw new IOException("client disconnected");}
+      @Override public void write(byte[] bytes,int offset,int length) throws IOException {throw new IOException("client disconnected");}
+    };
+    assertThrows(IOException.class,()->Objects.requireNonNull(response.getBody()).writeTo(interrupted));
+    assertEquals(1,storage.opens);assertEquals(1,storage.closes);
+    assertEquals(tempBefore,markedTempDirectories());
+  }
+
+  @Test void markedDownloadRejectsStudentAndSupervisorOutsideCurrentScope() throws Exception {
+    var item=completedRecord(student,docx());
+    assertApi(HttpStatus.FORBIDDEN,"FORBIDDEN",()->service.prepareMarkedDownload(actor(otherStudent),item.getId()));
+    assertApi(HttpStatus.FORBIDDEN,"FORBIDDEN",()->service.prepareMarkedDownload(actor(otherTeacher),item.getId()));
+    assertApi(HttpStatus.FORBIDDEN,"FORBIDDEN",()->service.prepareMarkedDownload(actor(admin),item.getId()));
+    assertEquals(0,storage.opens);
+  }
+
+  @Test void markedDownloadRechecksTeacherAndPasswordBeforeOpeningStorage() throws Exception {
+    var item=completedRecord(student,docx());
+    var teacherPlan=service.prepareMarkedDownload(actor(teacher),item.getId());
+    var studentPlan=service.prepareMarkedDownload(actor(student),item.getId());
+    student.updateProfile(student.getName(),student.getMajor(),otherTeacher.getId());
+    assertApi(HttpStatus.FORBIDDEN,"FORBIDDEN",()->service.openMarkedDownload(teacherPlan));
+    student.changePassword("new-password-hash",false);
+    assertApi(HttpStatus.UNAUTHORIZED,"SESSION_EXPIRED",()->service.openMarkedDownload(studentPlan));
+    assertEquals(0,storage.opens);
+  }
+
+  @Test void markedDownloadRechecksTeacherAfterPreparingDocument() throws Exception {
+    var item=completedRecord(student,docx());
+    Set<Path> tempBefore=markedTempDirectories();
+    var plan=service.prepareMarkedDownload(actor(teacher),item.getId());
+    storage.onClose=()->student.updateProfile(student.getName(),student.getMajor(),otherTeacher.getId());
+    assertApi(HttpStatus.FORBIDDEN,"FORBIDDEN",()->service.openMarkedDownload(plan));
+    assertEquals(1,storage.opens);assertEquals(1,storage.closes);
+    assertEquals(tempBefore,markedTempDirectories());
+  }
+
+  @Test void markedDownloadRechecksPasswordAfterPreparingDocument() throws Exception {
+    var item=completedRecord(student,docx());
+    Set<Path> tempBefore=markedTempDirectories();
+    var plan=service.prepareMarkedDownload(actor(student),item.getId());
+    storage.onClose=()->student.changePassword("new-password-hash",false);
+    assertApi(HttpStatus.UNAUTHORIZED,"SESSION_EXPIRED",()->service.openMarkedDownload(plan));
+    assertEquals(1,storage.opens);assertEquals(1,storage.closes);
+    assertEquals(tempBefore,markedTempDirectories());
+  }
+
+  @Test void markedDownloadRejectsWrongSourceHashSizeAndStorageMetadata() throws Exception {
+    byte[] original=docx();var item=completedRecord(student,original);
+    var plan=service.prepareMarkedDownload(actor(student),item.getId());
+    byte[] changed=original.clone();changed[changed.length-1]^=1;
+    storage.objects.put(item.getStorageDirectory()+"/original.docx",changed);
+    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"ORIGINAL_INTEGRITY_FAILED",()->service.openMarkedDownload(plan));
+    storage.objects.put(item.getStorageDirectory()+"/original.docx",Arrays.copyOf(original,original.length-1));
+    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"ORIGINAL_INTEGRITY_FAILED",()->service.openMarkedDownload(plan));
+    storage.objects.put(item.getStorageDirectory()+"/original.docx",original);storage.metadataSize=1L;
+    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"ORIGINAL_INTEGRITY_FAILED",()->service.openMarkedDownload(plan));
+    assertEquals(3,storage.opens);assertEquals(3,storage.closes);
+    assertEquals(HandbookStatus.SUCCESS,item.getStatus());
+  }
+
+  @Test void markedDownloadStorageFailureIsRecoverableWithoutChangingResult() throws Exception {
+    var item=completedRecord(student,docx());var result=item.getResult();storage.failGet=true;
+    var plan=service.prepareMarkedDownload(actor(student),item.getId());
+    assertApi(HttpStatus.SERVICE_UNAVAILABLE,"STORAGE_UNAVAILABLE",()->service.openMarkedDownload(plan));
+    assertEquals(HandbookStatus.SUCCESS,item.getStatus());assertSame(result,item.getResult());
+    storage.failGet=false;
+    try(var downloaded=service.openMarkedDownload(plan)) {assertTrue(downloaded.size()>0);}
+  }
+
+  @Test void markedDownloadCopyInterruptionIsRecoverableAndPreservesInterruptAndResources() throws Exception {
+    var item=completedRecord(student,docx());var result=item.getResult();
+    var plan=service.prepareMarkedDownload(actor(student),item.getId());
+    Set<Path> tempBefore=markedTempDirectories();storage.interruptRead=true;
+    try {
+      assertApi(HttpStatus.SERVICE_UNAVAILABLE,"MARKED_GENERATION_TIMEOUT",()->service.openMarkedDownload(plan));
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+      storage.interruptRead=false;
+    }
+    assertEquals(1,storage.opens);assertEquals(1,storage.closes);
+    assertEquals(tempBefore,markedTempDirectories());
+    assertEquals(HandbookStatus.SUCCESS,item.getStatus());assertSame(result,item.getResult());
+    try(var first=service.openMarkedDownload(plan)) {assertTrue(first.size()>0);}
+    try(var second=service.openMarkedDownload(plan)) {assertTrue(second.size()>0);}
+    assertEquals(tempBefore,markedTempDirectories());
+  }
+
+  @Test void markedDownloadKeepsGenerationSlotUntilStreamClose() throws Exception {
+    var item=completedRecord(student,docx());
+    var plan=service.prepareMarkedDownload(actor(student),item.getId());
+    Set<Path> tempBefore=markedTempDirectories();
+    ObjectStorage.StoredObject first=service.openMarkedDownload(plan);
+    try {
+      assertApi(HttpStatus.SERVICE_UNAVAILABLE,"MARKED_GENERATION_BUSY",()->service.openMarkedDownload(plan));
+
+      first.stream().close();
+      first.stream().close();
+
+      try(ObjectStorage.StoredObject second=service.openMarkedDownload(plan)) {
+        assertTrue(second.size()>0);
+      }
+    } finally {
+      first.stream().close();
+    }
+    assertEquals(tempBefore,markedTempDirectories());
+  }
+
+  private HandbookInspection completedRecord(User owner,byte[] original) throws Exception {
+    var item=new HandbookInspection(UUID.randomUUID(),owner.getId(),"handbook.docx",original.length,
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(original)),Instant.now());
+    item.confirmUploaded(Instant.now());item.claim(Instant.now());
+    var pass=new HandbookResult.Issue("HB-01","Checked",HandbookResult.RuleStatus.PASS,"Valid","body");
+    var task=new HandbookResult.Material(HandbookResult.MaterialType.TASK_ASSIGNMENT,"Task",HandbookResult.Recognition.FOUND,
+        HandbookResult.Coverage.CHECKED,0,List.of(pass));
+    var proposal=new HandbookResult.Material(HandbookResult.MaterialType.PROPOSAL,"Proposal",HandbookResult.Recognition.FOUND,
+        HandbookResult.Coverage.CHECKED,0,List.of(pass));
+    item.succeed(new HandbookResult("1.0","handbook-2026-12-v1",HandbookResult.Overall.NO_ISSUES_IN_CHECKED_SCOPE,0,0,List.of(task,proposal)),Instant.now());
+    records.put(item.getId(),item);storage.objects.put(item.getStorageDirectory()+"/original.docx",original);return item;
+  }
+
   private User user(long id,Role role,Long teacherId) {
     var user=new User("user"+id,"initial-password-hash",role,"用户"+id,"计算机",teacherId,false);
     ReflectionTestUtils.setField(user,"id",id);accounts.put(id,user);return user;
@@ -298,6 +503,12 @@ class HandbookServiceTest {
     if(available)item.confirmUploaded(Instant.now());records.put(item.getId(),item);return item;
   }
   private static CurrentUser actor(User user){return CurrentUser.from(user);}
+  private static Set<Path> markedTempDirectories() throws IOException {
+    Path temp=Path.of(System.getProperty("java.io.tmpdir"));
+    try(var paths=Files.list(temp)) {
+      return paths.filter(path->path.getFileName().toString().startsWith("handbook-marked-")).collect(java.util.stream.Collectors.toSet());
+    }
+  }
   private static MockMultipartFile file(String name,byte[] bytes){return new MockMultipartFile("file",name,HandbookFiles.DOCX,bytes);}
   private static void assertApi(HttpStatus status,String code,org.junit.jupiter.api.function.Executable action) {
     var error=assertThrows(ApiException.class,action);assertEquals(status,error.status());assertEquals(code,error.code());
@@ -322,14 +533,21 @@ class HandbookServiceTest {
   }
   private static final class Storage implements ObjectStorage {
     final Map<String,byte[]> objects=new HashMap<>();final List<String> deleted=new ArrayList<>();
-    boolean failPut,failGet;int opens,closes;
+    boolean failPut,failGet,interruptRead;int opens,closes;Long metadataSize;Runnable onClose=()->{};
     @Override public void put(String key,InputStream content,long size,String type) throws IOException {
       objects.put(key,content.readAllBytes());if(failPut)throw new IOException("simulated partial COS failure");
     }
     @Override public StoredObject get(String key) throws IOException {
       opens++;if(failGet)throw new IOException("simulated COS read failure");
       byte[] data=Objects.requireNonNull(objects.get(key));
-      return new StoredObject(new ByteArrayInputStream(data){@Override public void close()throws IOException{super.close();closes++;}},data.length);
+      return new StoredObject(new ByteArrayInputStream(data){
+        @Override public synchronized int read(byte[] target,int offset,int length) {
+          int count=super.read(target,offset,length);
+          if(interruptRead)Thread.currentThread().interrupt();
+          return count;
+        }
+        @Override public void close()throws IOException{super.close();closes++;onClose.run();}
+      },metadataSize==null?data.length:metadataSize);
     }
     @Override public Optional<StoredMetadata> head(String key) {return Optional.empty();}
     @Override public void deletePrefix(String prefix){deleted.add(prefix);objects.keySet().removeIf(key->key.startsWith(prefix));}

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -25,6 +25,7 @@ const inspection: HandbookInspection = {
   sha256: 'a'.repeat(64),
   status: 'PENDING',
   canDownloadOriginal: true,
+  canDownloadMarked: false,
   createdAt: '2026-12-02T02:00:00Z',
   startedAt: null,
   completedAt: null,
@@ -47,6 +48,91 @@ function setup(path: string) {
   return client
 }
 afterEach(() => vi.unstubAllGlobals())
+
+it('成功记录可下载标记文档，失败可重试且处理中不会重复请求', async () => {
+  const browser = userEvent.setup()
+  const markedInspection = { ...inspection, status: 'SUCCESS', canDownloadMarked: true }
+  let resolveMarked: ((response: Response) => void) | undefined
+  let markedRequests = 0
+  const fetcher = vi.fn(async (url: string) => {
+    if (url === '/api/auth/me') return ok(student)
+    if (url === '/api/handbook-inspections/h1') return ok(markedInspection)
+    if (url === '/api/handbook-inspections/h1/marked') {
+      markedRequests += 1
+      if (markedRequests === 1) {
+        return new Response(
+          JSON.stringify({
+            data: null,
+            error: { code: 'MARKED_DOWNLOAD_FAILED', message: '标记文档生成暂时失败' },
+          }),
+          { status: 503 },
+        )
+      }
+      return new Promise<Response>((resolve) => {
+        resolveMarked = resolve
+      })
+    }
+    throw new Error(`未声明请求 ${url}`)
+  })
+  let downloadedFilename = ''
+  const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloadedFilename = this.download
+  })
+  const BaseURL = URL
+  class URLWithBlob extends BaseURL {
+    static createObjectURL = vi.fn(() => 'blob:marked-docx')
+    static revokeObjectURL = vi.fn()
+  }
+  vi.stubGlobal('URL', URLWithBlob)
+  vi.stubGlobal('fetch', fetcher)
+
+  setup('/handbooks/h1')
+  const button = await screen.findByRole('button', { name: '下载标记文档' })
+  await browser.click(button)
+  expect(await screen.findByText('标记文档生成暂时失败')).toBeInTheDocument()
+  expect(markedRequests).toBe(1)
+
+  await browser.click(button)
+  await waitFor(() => expect(button).toBeDisabled())
+  fireEvent.click(button)
+  expect(markedRequests).toBe(2)
+
+  await act(async () => {
+    resolveMarked?.(new Response(new Blob(['marked-docx'])))
+  })
+  await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
+  expect(downloadedFilename).toBe('手册_标记.docx')
+  expect(fetcher).toHaveBeenCalledWith('/api/handbook-inspections/h1/marked', expect.anything())
+})
+
+it('处理中和失败记录不显示标记文档下载入口', async () => {
+  const browser = userEvent.setup()
+  let currentInspection = { ...inspection, canDownloadMarked: false }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url === '/api/auth/me') return ok(student)
+      if (url === '/api/handbook-inspections/h1') return ok(currentInspection)
+      throw new Error(`未声明请求 ${url}`)
+    }),
+  )
+
+  setup('/handbooks/h1')
+  expect(await screen.findByRole('button', { name: '刷新手册状态' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '下载标记文档' })).not.toBeInTheDocument()
+
+  currentInspection = { ...currentInspection, status: 'FAILED', errorMessage: 'handbook failed' }
+  await browser.click(screen.getByRole('button', { name: '刷新手册状态' }))
+  expect(await screen.findByText('handbook failed')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '下载标记文档' })).not.toBeInTheDocument()
+
+  currentInspection = { ...currentInspection, canDownloadMarked: true }
+  await browser.click(screen.getByRole('button', { name: '刷新手册状态' }))
+  expect(await screen.findByText('handbook failed')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '下载标记文档' })).not.toBeInTheDocument()
+})
 
 it('技术失败仍按后端能力提供原稿，下载失败有反馈，学生可重新上传', async () => {
   const browser = userEvent.setup()

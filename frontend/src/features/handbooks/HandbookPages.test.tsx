@@ -8,8 +8,8 @@ import type { HandbookInspection, HandbookResult } from './contracts'
 const result: HandbookResult = {
   schemaVersion: '1.0',
   rulesetVersion: 'handbook-2026-12-v1',
-  overall: 'INCOMPLETE',
-  problemCount: 0,
+  overall: 'HAS_ISSUES',
+  problemCount: 1,
   reviewCount: 1,
   materials: [
     {
@@ -17,30 +17,30 @@ const result: HandbookResult = {
       name: '任务书',
       recognition: 'FOUND',
       coverage: 'CHECKED',
-      problemCount: 0,
+      problemCount: 1,
       issues: [
         {
           ruleCode: 'TASK-TITLE',
           ruleName: '论文题目',
-          status: 'PASS',
-          message: '已识别题目',
-          location: '任务书',
+          status: 'FAIL',
+          message: '论文题目与要求不一致',
+          location: '任务书封面',
         },
       ],
     },
     {
       type: 'PROPOSAL',
       name: '开题报告',
-      recognition: 'NOT_FOUND',
-      coverage: 'UNAVAILABLE',
-      problemCount: null,
+      recognition: 'FOUND',
+      coverage: 'CHECKED',
+      problemCount: 0,
       issues: [
         {
           ruleCode: 'PROPOSAL-RECOGNITION',
-          ruleName: '材料识别',
+          ruleName: '研究安排核验',
           status: 'REVIEW',
-          message: '未能识别开题报告',
-          location: '合订手册',
+          message: '无法判断开题报告中期研究安排',
+          location: '开题报告正文第二章',
         },
       ],
     },
@@ -50,6 +50,7 @@ const inspection: HandbookInspection = {
   id: 'handbook-1',
   studentId: '3',
   canDownloadOriginal: true,
+  canDownloadMarked: false,
   originalFilename: '手册.docx',
   fileSize: 1024,
   sha256: 'a'.repeat(64),
@@ -77,14 +78,39 @@ function setup(element: React.ReactNode) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
-it('只展示两项材料，不把零问题但识别不完整显示为通过', () => {
+it('只显示整体错误数量，不呈现材料、REVIEW 数量或逐项明细', () => {
   setup(<HandbookResults result={result} />)
-  expect(screen.getByRole('heading', { name: '检查不完整' })).toBeInTheDocument()
-  expect(screen.getAllByRole('article')).toHaveLength(2)
-  expect(screen.getByRole('heading', { name: '任务书' })).toBeInTheDocument()
-  expect(screen.getByRole('heading', { name: '开题报告' })).toBeInTheDocument()
-  expect(screen.queryByText(/通过|本版本未检查|中期检查/)).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: '发现 1 个错误' })).toBeInTheDocument()
+  expect(screen.queryByRole('article')).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: '任务书' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: '开题报告' })).not.toBeInTheDocument()
+  expect(screen.queryByText('论文题目')).not.toBeInTheDocument()
+  expect(screen.queryByText('论文题目与要求不一致')).not.toBeInTheDocument()
+  expect(screen.queryByText('任务书封面')).not.toBeInTheDocument()
+  expect(screen.queryByText('研究安排核验')).not.toBeInTheDocument()
+  expect(screen.queryByText('无法判断开题报告中期研究安排')).not.toBeInTheDocument()
+  expect(screen.queryByText('开题报告正文第二章')).not.toBeInTheDocument()
+  expect(screen.queryByText(/无法确认|待核验|部分内容/)).not.toBeInTheDocument()
   expect(screen.queryByText(/规则版本/)).not.toBeInTheDocument()
+})
+
+it('没有 FAIL 时显示零错误，不显示 REVIEW 计数', () => {
+  const reviewOnlyResult: HandbookResult = {
+    ...result,
+    overall: 'NO_ISSUES_IN_CHECKED_SCOPE',
+    problemCount: 0,
+    materials: result.materials.map((material) => ({
+      ...material,
+      problemCount: 0,
+      issues: material.issues.map((issue) => ({
+        ...issue,
+        status: issue.status === 'FAIL' ? ('PASS' as const) : ('REVIEW' as const),
+      })),
+    })),
+  }
+  setup(<HandbookResults result={reviewOnlyResult} />)
+  expect(screen.getByRole('heading', { name: '0 个错误' })).toBeInTheDocument()
+  expect(screen.queryByText(/无法确认|待核验|REVIEW/)).not.toBeInTheDocument()
 })
 
 it('拒绝非DOCX、空文件、多文件和超限文件，禁止提交', async () => {
