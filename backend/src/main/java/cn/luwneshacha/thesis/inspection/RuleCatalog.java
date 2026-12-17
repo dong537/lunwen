@@ -124,10 +124,10 @@ public final class RuleCatalog {
           "TAB-08", "TAB-09" -> List.of("TableRuleModule");
       case "EQ-01", "EQ-02", "EQ-03", "EQ-04", "EQ-05", "EQ-06", "EQ-07" ->
           List.of("EquationRuleModule");
-      case "REF-02", "REF-05" -> List.of("ReferenceCollectionRuleModule");
-      case "REF-03" -> List.of("CitationRuleModule", "ReferenceCollectionRuleModule");
-      case "REF-04", "REF-07" -> List.of("ReferenceRuleChecker");
-      case "REF-FONT", "REF-LINE", "REF-SIZE" -> List.of("ReferenceFormatRuleChecker");
+      case "REF-02", "REF-05" -> List.of("ReferenceAuditRuleModule");
+      case "REF-03" -> List.of("CitationRuleModule", "ReferenceAuditRuleModule");
+      case "REF-04", "REF-07" -> List.of("ReferenceAuditRuleModule");
+      case "REF-FONT", "REF-LINE", "REF-SIZE" -> List.of("ReferenceAuditRuleModule");
       case "REF-01-BLANK", "END-01-BLANK" -> List.of("EndMatterRuleChecker");
       case "APP-01", "APP-02-BLANK", "APP-03" -> List.of("AppendixRuleModule");
       case "CITE-01" -> List.of("CitationRuleModule");

@@ -1613,19 +1613,17 @@ public final class CommentWriter {
   }
 
   private static String citationSuggestion(CheckResult result) {
-    return switch (result.reasonCode()) {
-      case "CITATION_FORMAT_UNKNOWN" -> "这处引用的字体或字号属性未完整读取，请设为小四号 Times New Roman，并设为上标。";
-      default -> "引用编号请设为小四号 Times New Roman，并设置为上标。";
-    };
+    return cn.luwneshacha.thesis.report.CitationFormatComments.wordComment(result);
   }
 
   private static String suggestion(CheckResult result, Element anchorParagraph) {
+    if (cn.luwneshacha.thesis.report.HeadingRuleComments.handles(result.ruleId()))
+      return cn.luwneshacha.thesis.report.HeadingRuleComments.suggestion(result);
+    if (cn.luwneshacha.thesis.report.ReferenceRuleComments.handles(result.ruleId()))
+      return cn.luwneshacha.thesis.report.ReferenceRuleComments.wordComment(result);
     if ("COVER_SCHOOL_NAME_IMAGE_UNCONFIRMED".equals(result.reasonCode()))
       return "封面图片中可能已包含学校名称；系统无法读取图片文字，暂不判为缺失。";
     if ("CITE-01".equals(result.ruleId())) return citationSuggestion(result);
-    if ("REF-07".equals(result.ruleId())
-        && "REFERENCE_NUMBER_SPACING_MISMATCH".equals(result.reasonCode()))
-      return referenceNumberSpacingSuggestion(result);
     return switch (result.ruleId()) {
       case "NUMBERING-01" -> cn.luwneshacha.thesis.report.RuleDescriptions.reason(result) + "。"
           + cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
@@ -1659,19 +1657,8 @@ public final class CommentWriter {
       };
       case "TOC-02-ORDER" -> "请按正文标题出现的顺序重新生成目录，并更新目录页码。";
       case "TOC-REQUIRED-ENTRY" -> cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
-      case "HEAD-01-SPACING", "HEAD-02-SPACING", "HEAD-03-SPACING" -> headingSpacingSuggestion(result);
-      case "HEAD-03-INDENT" -> "三级标题：首行缩进调整为 2 字符。";
-      case "HEAD-05-FONT" -> "三级以下标题：中文改为宋体，字母和数字改为 Times New Roman。";
-      case "HEAD-05-MARKER" -> cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
-      case "HEAD-05-SIZE" -> "三级以下标题：字号调整为小四号。";
-      case "HEAD-05-LINE" -> "三级以下标题：段落行距调整为 1.5 倍。";
-      case "HEAD-05-INDENT" -> result.actual() != null && result.actual().contains("存在额外的左缩进")
-          ? "三级以下标题还设置了多余的左缩进、右缩进或悬挂缩进；请清除这些额外缩进，只保留首行缩进 2 字符。"
-          : "三级以下标题：首行缩进调整为 2 字符。";
-      case "BODY-FONT" -> "正文：中文改为宋体，字母和数字改为 Times New Roman。";
-      case "BODY-SIZE" -> "正文：字号调整为小四号。";
-      case "BODY-INDENT" -> cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
-      case "BODY-LINE" -> "正文行距不是 1.5 倍，请调整段落行距。";
+      case "BODY-FONT", "BODY-SIZE", "BODY-INDENT", "BODY-LINE" ->
+          cn.luwneshacha.thesis.report.BodyFormatComments.suggestion(result);
       case "BODY-UNIT" -> "同一计量单位全文统一写法，例如统一使用“cm”或统一使用“厘米”。";
       case "BODY-SCOPE" -> "请确认论文包含清晰的正文一级章节标题后重新检查，避免正文被识别为摘要或目录内容。";
       case "ABSTRACT-FONT" -> "摘要字体不符合要求；中文改为宋体，字母和数字改为 Times New Roman。";
@@ -1706,9 +1693,6 @@ public final class CommentWriter {
           ? "英文关键词应为 3 至 5 个，使用分号分隔。"
           : "英文关键词：使用 Keywords: 开头，关键词之间用英文分号（;）分隔。";
       case "EN-03-ALIGNMENT" -> "英文关键词换行时，将新行起始位置对齐到第一个关键词的首字母。";
-      case "HEADING-FONT" -> headingFontSuggestion(result);
-      case "HEADING-SIZE" -> headingSizeSuggestion(result);
-      case "HEADING-LINE" -> cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
       case "COVER-01-FONT" -> "学校名称：改为方正小标宋简体。";
       case "COVER-01-SIZE" -> "学校名称：字号调整为小初号。";
       case "COVER-01-ALIGNMENT" -> "学校名称：设置为居中。";
@@ -1810,9 +1794,6 @@ public final class CommentWriter {
           : "公式编号重复，请检查编号顺序。";
       case "EQ-06" -> "此公式以 MathType、OLE 或图片形式保存，文档 XML 读不到内部字体、变量斜体、上下标和内部结构，因此这部分无法确认。若需要系统检查这些内容，请转换为 Word 原生公式。";
       case "EQ-07" -> "未检测到公式变量的逐项说明，按缺少变量说明处理；在公式下方逐项补充变量含义和单位。";
-      case "REF-02" -> "参考文献缺少类型标识，请补充 [M]、[J] 等类别。";
-      case "REF-07" -> "参考文献编号应从 1 开始连续排列，请检查跳号或编号格式。";
-      case "REF-04" -> referenceFieldsSuggestion(result);
       default -> cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
     };
   }
@@ -1832,32 +1813,6 @@ public final class CommentWriter {
     Matcher field = COVER_FIELD_LABEL.matcher(paragraph.getTextContent());
     if (!field.find()) return null;
     return field.group(1).replaceAll("\\s+", "");
-  }
-
-  private static String referenceFieldsSuggestion(CheckResult result) {
-    String actual = result.actual();
-    String marker = "；缺少";
-    int missingFieldsStart = actual == null ? -1 : actual.lastIndexOf(marker);
-    if (missingFieldsStart < 0) return "这条参考文献字段不完整，请按文献类型补齐实际缺少的字段。";
-    String missingFields = actual.substring(missingFieldsStart + marker.length()).strip();
-    if (missingFields.isEmpty()) return "这条参考文献字段不完整，请按文献类型补齐实际缺少的字段。";
-    Matcher number = Pattern.compile("^[\\s\\p{Zs}]*([\\[［]\\d+[\\]］])")
-        .matcher(actual.substring(0, missingFieldsStart));
-    String subject = number.find() ? "参考文献" + number.group(1) : "这条参考文献";
-    return subject + "缺少" + missingFields + "，请补齐。";
-  }
-
-  private static String referenceNumberSpacingSuggestion(CheckResult result) {
-    String actual = result.actual() == null ? "" : result.actual();
-    if (actual.contains("没有空格"))
-      return "参考文献编号后缺少空格，请在编号后补一个普通半角空格，再接文献内容。";
-
-    Matcher repeatedSpaces = Pattern.compile("连续 (\\d+) 个普通半角空格").matcher(actual);
-    if (repeatedSpaces.find())
-      return "参考文献编号后有 " + repeatedSpaces.group(1)
-          + " 个普通半角空格，请删除多余空格，只保留一个普通半角空格，再接文献内容。";
-
-    return "参考文献编号后的空白数量或形式不符合要求，请删除原空白，只保留一个普通半角空格，再接文献内容。";
   }
 
   private static String marginComment(CheckResult result) {
@@ -1892,26 +1847,6 @@ public final class CommentWriter {
     } catch (NumberFormatException ignored) {
       return null; // The finding may carry an unknown or invalid value instead of a number.
     }
-  }
-
-  private static String headingSizeSuggestion(CheckResult result) {
-    String expected = result.expected();
-    return switch (expected) {
-      case "32" -> "一级标题：字号调整为三号（16 磅）。";
-      case "28" -> "二级标题：字号调整为四号（14 磅）。";
-      case "24" -> "三级标题：字号调整为小四号（12 磅）。";
-      default -> "本级标题：按标题层级调整字号。";
-    };
-  }
-
-  private static String headingFontSuggestion(CheckResult result) {
-    String expected = result.expected();
-    if (expected != null) {
-      if (expected.startsWith("一级标题")) return "一级标题：中文改为黑体，字母和数字改为 Times New Roman。";
-      if (expected.startsWith("二级标题")) return "二级标题：中文改为黑体，字母和数字改为 Times New Roman。";
-      if (expected.startsWith("三级标题")) return "三级标题：中文改为黑体，字母和数字改为 Times New Roman。";
-    }
-    return "按标题层级设置中文黑体、字母和数字 Times New Roman。";
   }
 
   private static byte[] addRelationship(byte[] bytes, boolean strict) throws IOException {
@@ -2233,28 +2168,6 @@ public final class CommentWriter {
       case '\u00a0' -> "不换行空格";
       default -> "看不见的空白";
     };
-  }
-
-  private static String headingSpacingSuggestion(CheckResult result) {
-    if ("HEADING_NUMBER_INTERNAL_WHITESPACE".equals(result.reasonCode()))
-      return cn.luwneshacha.thesis.report.RuleDescriptions.suggestion(result);
-    int expectedSpaces = "HEAD-01-SPACING".equals(result.ruleId()) ? 2 : 1;
-    String evidence = result.actual();
-    String reason = switch (evidence == null ? "" : evidence) {
-      case "没有空格" -> "编号和标题直接连在一起";
-      case "制表符" -> "编号和标题之间用了制表符";
-      case "全角空格" -> "编号和标题之间用了全角空格";
-      case "不换行空格" -> "编号和标题之间用了特殊空格";
-      case "看不见的空白" -> "编号和标题之间混入了看不见的空白字符";
-      case "混合空白（普通空格、制表符）" -> "编号和标题之间混用了空格和制表符";
-      default -> evidence != null && evidence.contains("看不见的空白")
-          ? "编号和标题之间混入了看不见的空白字符"
-          : evidence != null && evidence.contains("多个普通空格")
-          ? "编号和标题之间的普通空格数量不对"
-          : "编号和标题之间的间隔不符合要求";
-    };
-    String recommendation = "请在编号后输入 " + expectedSpaces + " 个普通空格，再写标题。";
-    return reason + "，需要留 " + expectedSpaces + " 格。" + recommendation;
   }
 
   private static String sha256(byte[] bytes) {

@@ -133,17 +133,28 @@ public final class Docx4jDocumentParser {
       List<PageNumberModel> pageNumbers = parsePageNumbers(raw, pkg, footerUsages);
       List<FooterPageEvidence> footerPageEvidence = parseFooterPageEvidence(
           raw, sections, footerUsages, pageNumbers);
+      List<ReferenceTextEvidence> referenceEvidence = paragraphs.stream()
+          .map(Docx4jDocumentParser::referenceEvidence)
+          .toList();
+      ReferenceParseResult parsedReferences = new ReferenceEntryParser().parseDocument(referenceEvidence);
       return new ParsedDocument(raw.sourceSha256(), paragraphs, sections, diagnostics,
           tableInventory.tables(),
           equationInventory.equations(),
-          new ReferenceParser().parse(paragraphs), imageInventory.images(), pageNumbers,
+          parsedReferences.entries(), imageInventory.images(), pageNumbers,
           parseChapterBreaks(documentXml, pkg, finder.results, paragraphPaths, paragraphs),
           parseHeaders(raw, pkg, evenAndOddHeaders), new AutomaticNumberingParser().parse(raw),
           tableInventory.complete(), equationInventory.possibleObjects(), equationInventory.complete(),
-          footerPageEvidence, imageInventory.complete());
+          footerPageEvidence, imageInventory.complete(), parsedReferences.unparsed());
     } catch (Exception error) {
       throw new IllegalArgumentException("unable to parse DOCX: " + error.getMessage(), error);
     }
+  }
+
+  private static ReferenceTextEvidence referenceEvidence(ParagraphModel paragraph) {
+    String text = paragraph.runs().stream().map(RunModel::text).reduce("", String::concat);
+    return new ReferenceTextEvidence(text, paragraph.source(), paragraph.numberingLabel(),
+        paragraph.numberingSeparatorSpaces(), paragraph.numberingFormatTrailingSpaces(),
+        paragraph.automaticNumberingActive(), false, paragraph.numberingSuffix());
   }
 
   private static final class ImageMediaPackageLoader extends Load3 {
@@ -1521,7 +1532,8 @@ public final class Docx4jDocumentParser {
         beforeSpacingTwips, afterSpacingTwips, paragraphStyleId(xmlParagraph), lineSpacing.invalid(),
         isInsideTextBox(xmlParagraph), paragraphStyleName(stylesRoot, xmlParagraph),
         blankParagraphMarkFormat, structurallyBlankParagraph,
-        ParagraphPageBoundaryEvidence.parse(xmlParagraph, stylesRoot));
+        ParagraphPageBoundaryEvidence.parse(xmlParagraph, stylesRoot),
+        numberingSpacing == null ? null : numberingSpacing.suffix());
   }
 
   /** A paragraph mark controls a truly empty line, but is never a visible text run. */
@@ -1669,10 +1681,10 @@ public final class Docx4jDocumentParser {
       if (value == ' ') trailingSpaces++;
       else if (Character.isWhitespace(value) || Character.isSpaceChar(value)
           || XmlPartSupport.isInvisibleFormattingWhitespace(value))
-        return new NumberingSpacingEvidence(suffixSpaces, null);
+        return new NumberingSpacingEvidence(suffixSpaces, null, suffix);
       else break;
     }
-    return new NumberingSpacingEvidence(suffixSpaces, trailingSpaces);
+    return new NumberingSpacingEvidence(suffixSpaces, trailingSpaces, suffix);
   }
 
   /** Word allows a paragraph style (including a basedOn style) to own numPr. */
@@ -1754,7 +1766,8 @@ public final class Docx4jDocumentParser {
         relationships.getPart(relationship);
   }
 
-  private record NumberingSpacingEvidence(Integer suffixSpaces, Integer formatTrailingSpaces) { }
+  private record NumberingSpacingEvidence(Integer suffixSpaces, Integer formatTrailingSpaces,
+      String suffix) { }
   private record LineSpacingEvidence(Integer twips, boolean invalid) { }
   private record FontResolution(boolean defined, String name) { }
   private record PageFieldResult(List<Element> runs, boolean unresolvedBranch) { }

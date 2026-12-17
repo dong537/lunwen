@@ -125,13 +125,13 @@ class HandbookPersistenceIntegrationTest {
 
     var row=jdbc.queryForMap("select result_schema_version,ruleset_version,result::text as result_json,marked_artifact_attempt,marked_artifact_size,marked_artifact_sha256 from handbook_inspection where id=?",id);
     assertEquals("1.0",row.get("result_schema_version"));
-    assertEquals("handbook-2026-12-v1",row.get("ruleset_version"));
+    assertEquals(HandbookResult.CURRENT_RULESET_VERSION,row.get("ruleset_version"));
     assertEquals(artifact.attempt(),((Number)row.get("marked_artifact_attempt")).intValue());
     assertEquals(artifact.size(),((Number)row.get("marked_artifact_size")).longValue());
     assertEquals(artifact.sha256(),row.get("marked_artifact_sha256"));
     var json=new ObjectMapper().readTree((String)row.get("result_json"));
     assertEquals("1.0",json.path("schemaVersion").textValue());
-    assertEquals("handbook-2026-12-v1",json.path("rulesetVersion").textValue());
+    assertEquals(HandbookResult.CURRENT_RULESET_VERSION,json.path("rulesetVersion").textValue());
     assertEquals(2,json.path("materials").size());
     assertEquals(2,json.path("problemCount").intValue());
     assertEquals(2,json.path("reviewCount").intValue());
@@ -170,7 +170,7 @@ class HandbookPersistenceIntegrationTest {
       var claim=tasks.claim(NOW.plusSeconds(2)).orElseThrow();
       var unavailable=new Material(MaterialType.PROPOSAL,"开题报告",recognition,Coverage.UNAVAILABLE,null,
           List.of(issue("HB-STRUCTURE",RuleStatus.REVIEW,"开题报告无法唯一识别","开题报告")));
-      var expected=new HandbookResult("1.0","handbook-2026-12-v1",Overall.INCOMPLETE,0,1,
+      var expected=new HandbookResult("1.0",HandbookResult.CURRENT_RULESET_VERSION,Overall.INCOMPLETE,0,1,
           List.of(checked(MaterialType.TASK_ASSIGNMENT,"任务书",List.of(issue("HB-TASK-01",RuleStatus.PASS,"已填写","任务书 / 论文题目"))),unavailable));
       assertTrue(tasks.succeed(claim,expected,artifact(claim),claim.startedAt().plusSeconds(1)));
       var saved=reload(id).getResult();
@@ -239,7 +239,7 @@ class HandbookPersistenceIntegrationTest {
     return new HandbookMarkedArtifact(claim.attempt(),1,SHA);
   }
   private static HandbookResult checkedResult() {
-    return new HandbookResult("1.0","handbook-2026-12-v1",Overall.HAS_ISSUES,2,2,List.of(
+    return new HandbookResult("1.0",HandbookResult.CURRENT_RULESET_VERSION,Overall.HAS_ISSUES,2,2,List.of(
         checked(MaterialType.TASK_ASSIGNMENT,"任务书",List.of(
             issue("HB-TASK-01",RuleStatus.PASS,"已填写","任务书 / 论文题目"),
             issue("HB-TASK-02",RuleStatus.FAIL,"内容为空","任务书 / 研究的主要内容"),

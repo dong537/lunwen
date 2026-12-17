@@ -73,7 +73,8 @@ public class HandbookTasks {
   }
   static void validateResult(HandbookResult result) {
     Objects.requireNonNull(result,"inspection result");
-    if(!"1.0".equals(result.schemaVersion()) || !"handbook-2026-12-v1".equals(result.rulesetVersion()))
+    if(!HandbookResult.SCHEMA_VERSION.equals(result.schemaVersion()) ||
+        !HandbookResult.CURRENT_RULESET_VERSION.equals(result.rulesetVersion()))
       throw new IllegalArgumentException("unsupported handbook result version");
     var required=EnumSet.of(MaterialType.TASK_ASSIGNMENT,MaterialType.PROPOSAL);
     var found=EnumSet.noneOf(MaterialType.class);

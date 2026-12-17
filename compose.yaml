@@ -16,7 +16,8 @@ services:
 
   backend:
     build:
-      context: ./backend
+      context: .
+      dockerfile: backend/Dockerfile
     restart: unless-stopped
     environment:
       SERVER_PORT: 18098
@@ -35,7 +36,8 @@ services:
 
   platform:
     build:
-      context: ./platform-backend
+      context: .
+      dockerfile: platform-backend/Dockerfile
     restart: unless-stopped
     environment:
       SERVER_PORT: 18099

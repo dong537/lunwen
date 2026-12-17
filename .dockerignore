@@ -1,0 +1,17 @@
+# Backend image builds use the repository root; include only Maven build inputs.
+**
+!pom.xml
+!format-rules/
+!format-rules/pom.xml
+!format-rules/src/
+!format-rules/src/**
+!backend/
+!backend/pom.xml
+!backend/src/
+!backend/src/**
+!backend/Dockerfile
+!platform-backend/
+!platform-backend/pom.xml
+!platform-backend/src/
+!platform-backend/src/**
+!platform-backend/Dockerfile

@@ -212,7 +212,8 @@ final class HandbookMarkedDocument {
   }
 
   private static void appendCommentText(Document comments,Element paragraph,HandbookResult.Issue issue,boolean documentLevel) {
-    String value="[未通过] "+issue.ruleName()+" ("+issue.ruleCode()+")\n"+
+    boolean thesisComment=isBodyFormatIssue(issue) || !documentLevel && issue.ruleCode().startsWith("REF-");
+    String value=thesisComment?issue.message():"[未通过] "+issue.ruleName()+" ("+issue.ruleCode()+")\n"+
         issue.message()+"\n位置："+(documentLevel?"文档级批注：未能精确定位到原文段落":issue.location());
     String[] lines=value.split("\\R",-1);
     for(int i=0;i<lines.length;i++) {
@@ -226,6 +227,11 @@ final class HandbookMarkedDocument {
       text.setTextContent(lines[i]);
       run.appendChild(text);paragraph.appendChild(run);
     }
+  }
+
+  private static boolean isBodyFormatIssue(HandbookResult.Issue issue) {
+    return issue.status()==HandbookResult.RuleStatus.FAIL &&
+        issue.ruleCode().matches("HB-(?:TASK|PROP)-FORMAT-(?:HEADING-)?FAIL-\\d+(?:-[A-Z0-9-]+)?");
   }
 
   private static Element resolveAnchor(HandbookResult.Issue issue,Map<String,Element> anchors,Element body,long deadline) {

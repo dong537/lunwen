@@ -9,6 +9,7 @@
 | `frontend/` | React、TypeScript、Vite；登录、强制改密、学生端、教师端、管理端 |
 | `platform-backend/` | Java 21、Spring Boot、Security、JPA；权限、账号导入、提交、任务队列、COS |
 | `backend/` | DOCX/XML 解析、章节规则、图表公式、Word 批注和内部检查报告 |
+| `format-rules/` | 论文与手册共用的正文格式规则、学校参数和批注文案；纯 Java 模块 |
 | PostgreSQL 16 | `sys_user`、`submission`、`major_catalog` 三张业务表；Flyway 管理 schema |
 | 腾讯云 COS | 私有桶保存原始论文、标注论文、Word 检查报告和引擎结果 JSON |
 
@@ -63,8 +64,8 @@ docker compose ps
 需要 JDK 21+、Maven、Node.js 22.12+、Docker。平台测试使用真实 PostgreSQL Testcontainers；外部 COS/引擎边界可在测试中替代，不用于生产路径。
 
 ```bash
-mvn -B -f backend/pom.xml verify
-mvn -B -f platform-backend/pom.xml verify
+mvn -B -pl backend -am verify
+mvn -B -pl platform-backend -am verify
 cd frontend
 npm ci
 npm run typecheck
@@ -72,6 +73,8 @@ npm run build
 ```
 
 前端 E2E 使用 Playwright（`npm test`），用例放在 `frontend/e2e/`；首次运行前需执行 `npx playwright install chromium`。
+
+Maven 命令从仓库根目录运行，`-am` 会同时构建并验证两个后端依赖的 `format-rules` 模块。Docker 构建也使用仓库根上下文，分别指定 `backend/Dockerfile` 和 `platform-backend/Dockerfile`；Compose 与 CI 已配置该路径。
 
 引擎默认 18098，平台默认 18099，Vite 将 `/api` 转发至平台。平台本地环境变量与启动方式见部署文档。旧公式转换需 LibreOffice；引擎 Docker 镜像已包含它。
 

@@ -18,7 +18,7 @@ class RuleCatalogOwnerMappingTest {
   private static final String COVER = "CoverRuleChecker";
   private static final String END_MATTER = "EndMatterRuleChecker";
   private static final String HEADING = "HeadingDocumentRuleModule";
-  private static final String REFERENCE_COLLECTION = "ReferenceCollectionRuleModule";
+  private static final String REFERENCE_COLLECTION = "ReferenceAuditRuleModule";
 
   @Test
   void eachCatalogRuleHasOnlyThePipelineModulesThatCanCheckIt() {
@@ -86,8 +86,8 @@ class RuleCatalogOwnerMappingTest {
         case "REF-01-BLANK" -> List.of(END_MATTER);
         case "REF-02", "REF-05" -> List.of(REFERENCE_COLLECTION);
         case "REF-03" -> List.of(CITATION, REFERENCE_COLLECTION);
-        case "REF-04", "REF-07" -> List.of("ReferenceRuleChecker");
-        case "REF-FONT", "REF-LINE", "REF-SIZE" -> List.of("ReferenceFormatRuleChecker");
+        case "REF-04", "REF-07" -> List.of("ReferenceAuditRuleModule");
+        case "REF-FONT", "REF-LINE", "REF-SIZE" -> List.of("ReferenceAuditRuleModule");
         default -> throw new AssertionError("Unclassified reference rule: " + id);
       };
       case "致谢" -> id.equals("END-01-BLANK") ? List.of(END_MATTER) : List.of(HEADING);

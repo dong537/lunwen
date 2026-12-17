@@ -5,6 +5,7 @@ import cn.luwneshacha.thesis.document.ParsedDocument;
 import cn.luwneshacha.thesis.document.ReferenceEntryModel;
 import cn.luwneshacha.thesis.document.RunModel;
 import cn.luwneshacha.thesis.document.SourceAddress;
+import cn.luwneshacha.thesis.rules.CitationFormatChecker;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -24,6 +25,7 @@ final class CitationRuleModule implements RuleModule {
   private static final Pattern FIGURE_OR_TABLE = Pattern.compile("(?:图|表)\\s*[A-Z]?\\d+(?:[-－]\\d+)?");
 
   private final HeadingRuleChecker headingChecker;
+  private final CitationFormatChecker citationFormatChecker = new CitationFormatChecker();
   private final DocumentRegionClassifier regions = new DocumentRegionClassifier();
 
   CitationRuleModule(HeadingRuleChecker headingChecker) {
@@ -90,7 +92,6 @@ final class CitationRuleModule implements RuleModule {
     Matcher matcher = CITATION.matcher(text);
     boolean found = false;
     boolean failed = false;
-    boolean unknown = false;
     boolean wrongPosition = false;
     while (matcher.find()) {
       String group = matcher.group(1);
@@ -108,27 +109,15 @@ final class CitationRuleModule implements RuleModule {
       } else {
         recordValidCitationNumbers(group, validCitationNumbers);
       }
-      int offset = 0;
-      for (RunModel run : paragraph.runs()) {
-        int end = offset + run.text().length();
-        if (offset < matcher.end() && end > matcher.start()) {
-          if (!"superscript".equals(run.verticalAlignment())) failed = true;
-          if (run.asciiFont() == null || run.fontSizeHalfPoints() == null) unknown = true;
-          else if (!"Times New Roman".equals(run.asciiFont()) || run.fontSizeHalfPoints() != 24) failed = true;
-        }
-        offset = end;
-      }
     }
     if (!found) return new CitationAssessment(false, false);
+    var typography = citationFormatChecker.check(paragraph.runs(), paragraph.source());
     if (wrongPosition) results.add(result("CITE-01", "句末标注", "引用后仍有正文内容",
         "CITATION_POSITION_MISMATCH", Judgement.FAIL, paragraph.source()));
     if (failed) results.add(result("CITE-01", "小四号 Times New Roman / 上标", "format mismatch",
         "CITATION_FORMAT_MISMATCH", Judgement.FAIL, paragraph.source()));
-    else if (unknown) results.add(result("CITE-01", "小四号 Times New Roman / 上标", null,
-        "CITATION_FORMAT_UNKNOWN", Judgement.REVIEW, paragraph.source()));
-    else results.add(result("CITE-01", "小四号 Times New Roman / 上标", "matched", "",
-        Judgement.PASS, paragraph.source()));
-    return new CitationAssessment(true, unknown);
+    else typography.ifPresent(results::add);
+    return new CitationAssessment(true, typography.map(item -> item.judgement() == Judgement.REVIEW).orElse(false));
   }
 
   private record CitationAssessment(boolean found, boolean unknown) {}

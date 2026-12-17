@@ -4,6 +4,7 @@ import cn.luwneshacha.thesis.document.ParagraphModel;
 import cn.luwneshacha.thesis.document.ParsedDocument;
 import cn.luwneshacha.thesis.document.RunModel;
 import cn.luwneshacha.thesis.document.SourceAddress;
+import cn.luwneshacha.thesis.rules.CitationFormatChecker;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -13,8 +14,6 @@ import java.util.regex.Pattern;
 
 /** Applies the common body paragraph contract only inside the detected thesis body. */
 final class BodyFormatRuleChecker implements RuleModule {
-  private static final Pattern CITATION_MARKER = Pattern.compile(
-      "\\[\\s*\\d+(?:\\s*[,\\uFF0C\\u3001;\\uFF1B\\-\\u2013\\u2014~\\uFF5E]\\s*\\d+)*\\s*\\]");
   private static final Pattern EQUATION = Pattern.compile("^\\(?((?:\\d+[\\-－]\\d+)|(?:[A-Z]\\d+))\\)?$");
   private static final Pattern CONTINUATION_MARKER = Pattern.compile("^续表(?:\\d+-\\d+|[A-Z]\\d+)$");
   private static final Pattern TOC_ENTRY = Pattern.compile(".+(?:\\.{2,}|……+|\\t|[\\p{Zs}]{2,})\\s*\\d+$");
@@ -27,6 +26,7 @@ final class BodyFormatRuleChecker implements RuleModule {
       "NO_EMBEDDED_HEADING_IN_RESOLVED_BODY";
 
   private final ParagraphFormatChecker formatChecker;
+  private static final CitationFormatChecker CITATION_FORMAT_CHECKER = new CitationFormatChecker();
   private final HeadingRuleChecker headingRuleChecker;
   private final DocumentRegionClassifier regions = new DocumentRegionClassifier();
 
@@ -215,32 +215,8 @@ final class BodyFormatRuleChecker implements RuleModule {
   private static List<RunModel> bodyTextRuns(ParagraphModel paragraph, EmbeddedHeadingDetector.Match heading) {
     String text = paragraph.runs().stream().map(run -> run.text() == null ? "" : run.text())
         .reduce("", String::concat);
-    Matcher matcher = CITATION_MARKER.matcher(text);
-    var citationRanges = new ArrayList<int[]>();
-    while (matcher.find()) citationRanges.add(new int[] {matcher.start(), matcher.end()});
-    if (heading != null) {
-      citationRanges.add(new int[] {heading.start(), text.length()});
-      citationRanges.sort(java.util.Comparator.comparingInt(range -> range[0]));
-    }
-    if (citationRanges.isEmpty()) return paragraph.runs();
-
-    var bodyRuns = new ArrayList<RunModel>();
-    int runStart = 0;
-    for (RunModel run : paragraph.runs()) {
-      String runText = run.text() == null ? "" : run.text();
-      int runEnd = runStart + runText.length();
-      int cursor = runStart;
-      for (int[] range : citationRanges) {
-        if (range[1] <= runStart) continue;
-        if (range[0] >= runEnd) break;
-        int bodyEnd = Math.min(range[0], runEnd);
-        if (cursor < bodyEnd) bodyRuns.add(slice(run, cursor - runStart, bodyEnd - runStart));
-        cursor = Math.max(cursor, Math.min(range[1], runEnd));
-      }
-      if (cursor < runEnd) bodyRuns.add(slice(run, cursor - runStart, runText.length()));
-      runStart = runEnd;
-    }
-    return List.copyOf(bodyRuns);
+    List<int[]> excluded = heading == null ? List.of() : List.of(new int[] {heading.start(), text.length()});
+    return CITATION_FORMAT_CHECKER.bodyRunsWithoutCitations(paragraph.runs(), excluded);
   }
 
   private static List<RunModel> headingRuns(ParagraphModel paragraph, EmbeddedHeadingDetector.Match heading) {

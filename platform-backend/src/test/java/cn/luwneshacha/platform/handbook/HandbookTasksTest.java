@@ -2,6 +2,7 @@ package cn.luwneshacha.platform.handbook;
 
 import static cn.luwneshacha.platform.handbook.HandbookResult.*;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import java.time.Duration;
@@ -25,10 +26,25 @@ class HandbookTasksTest {
         Coverage.CHECKED, 0, List.of(pass("HB-TASK-01", "任务书 / 论文题目")));
     var proposal = new Material(MaterialType.PROPOSAL, "开题报告", Recognition.FOUND,
         Coverage.CHECKED, 0, List.of(pass("HB-PROPOSAL-01", "开题报告 / 论文题目")));
-    var result = new HandbookResult("1.0", "handbook-2026-12-v1",
+    var result = new HandbookResult("1.0", HandbookResult.CURRENT_RULESET_VERSION,
         Overall.NO_ISSUES_IN_CHECKED_SCOPE, 0, 0, List.of(task, proposal));
 
     assertDoesNotThrow(() -> HandbookTasks.validateResult(result));
+  }
+
+  @Test
+  void historicalV1ThroughV4ResultsMayBeReadButCannotBePublishedAsNewInspections() {
+    var task = new Material(MaterialType.TASK_ASSIGNMENT, "任务书", Recognition.FOUND,
+        Coverage.CHECKED, 0, List.of(pass("HB-TASK-01", "任务书 / 论文题目")));
+    var proposal = new Material(MaterialType.PROPOSAL, "开题报告", Recognition.FOUND,
+        Coverage.CHECKED, 0, List.of(pass("HB-PROPOSAL-01", "开题报告 / 论文题目")));
+    for (String rulesetVersion : List.of(HandbookResult.LEGACY_RULESET_VERSION,
+        HandbookResult.OLDER_RULESET_VERSION,HandbookResult.LEGACY_V3_RULESET_VERSION,
+        HandbookResult.PREVIOUS_RULESET_VERSION)) {
+      var historical = new HandbookResult("1.0", rulesetVersion,
+          Overall.NO_ISSUES_IN_CHECKED_SCOPE, 0, 0, List.of(task, proposal));
+      assertThrows(IllegalArgumentException.class, () -> HandbookTasks.validateResult(historical));
+    }
   }
 
   @Test
@@ -47,7 +63,7 @@ class HandbookTasksTest {
         Coverage.CHECKED, 0, List.of(pass("HB-TASK-01", "任务书 / 论文题目")));
     var proposal = new Material(MaterialType.PROPOSAL, "开题报告", Recognition.FOUND,
         Coverage.CHECKED, 0, List.of(pass("HB-PROPOSAL-01", "开题报告 / 论文题目")));
-    var result = new HandbookResult("1.0", "handbook-2026-12-v1",
+    var result = new HandbookResult("1.0", HandbookResult.CURRENT_RULESET_VERSION,
         Overall.NO_ISSUES_IN_CHECKED_SCOPE, 0, 0, List.of(task, proposal));
 
     tasks.claim(now);

@@ -114,7 +114,7 @@ class ReferenceFormatRuleCheckerTest {
     var reference = new ReferenceEntryModel(SOURCE, "1", "[1] 作者，题名[J].期刊。", "J", false);
     var document = new ParsedDocument("source", List.of(paragraph), List.of(), List.of(),
         List.of(), List.of(), List.of(reference));
-    return new ReferenceFormatRuleChecker(new ParagraphFormatChecker())
+    return new ReferenceAuditRuleModule()
         .check(document, RuleSet.schoolV1());
   }
 

@@ -23,12 +23,14 @@ jobs:
           cache: maven
           cache-dependency-path: '**/pom.xml'
       - name: 测试与打包（平台使用真实 PostgreSQL 容器）
-        run: mvn -B -f ${{ matrix.module }}/pom.xml verify
+        run: mvn -B -pl ${{ matrix.module }} -am verify
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: test-reports-${{ matrix.module }}
-          path: ${{ matrix.module }}/target/surefire-reports/
+          path: |
+            ${{ matrix.module }}/target/surefire-reports/
+            format-rules/target/surefire-reports/
 
   frontend:
     runs-on: ubuntu-latest

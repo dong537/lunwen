@@ -45,7 +45,27 @@ int recoverExpired(Instant now);
 
 View 固定字段：`id, studentId, originalFilename, fileSize, sha256, status, createdAt, startedAt, completedAt, errorCode, errorMessage, result, canDownloadOriginal, canDownloadMarked`。未完成时 result 为 null；canDownloadOriginal 取持久 `original_available`，FAILED 但原稿已保存时仍可下载。canDownloadMarked 仅在原稿已保存、状态为 SUCCESS 且结果存在时为 true。
 
-`HandbookResult` 字段为 `schemaVersion, rulesetVersion, overall, problemCount, reviewCount, materials`；材料字段为 `type, name, recognition, coverage, problemCount, issues`；问题字段为 `ruleCode, ruleName, status, message, location`。版本固定 `1.0`、`handbook-2026-12-v1`，原稿哈希在 View.sha256，不另造结果内哈希来源。
+`HandbookResult` 字段为 `schemaVersion, rulesetVersion, overall, problemCount, reviewCount, materials`；材料字段为 `type, name, recognition, coverage, problemCount, issues`；问题字段为 `ruleCode, ruleName, status, message, location`。schema 版本固定 `1.0`；当前新写入规则集为 `handbook-2026-12-v5`，读取详情和历史结果必须兼容 `handbook-2026-12-v1`、`handbook-2026-12-v2`、`handbook-2026-12-v3`、`handbook-2026-12-v4` 和当前版本。Worker 发布只接受 v5，未知版本和旧版本的新发布必须拒绝；原稿哈希在 View.sha256，不另造结果内哈希来源。
+
+手册正文检查沿用论文正文格式契约：中文及中文标点为宋体（允许 SimSun/NSimSun 等等价名称），外文和数字为 Times New Roman，小四号为 24 半点，首行缩进为 200/100 字符单位或 480 twips，行距为 360 / auto。格式证据从段落直接属性、段落样式继承链、字符样式继承链和文档默认值按 OOXML 覆盖顺序解析；主题字体或缺失属性无法确定时返回 REVIEW。正文范围只包括任务书四个小节、开题报告三个小节和指导教师意见的实际内容段落，字段标签、题目、签名、目录和后续阶段材料不进入格式检查。方括号数字引用标记按论文共享 `CitationFormatChecker` 单独检查 Times New Roman、小四号和上标状态，并从普通 `BODY-FONT/BODY-SIZE` 候选中排除，避免把引用标注误报成普通正文 run 字体问题；不把论文专属引用顺序、文末对应关系和句末位置规则移植到手册。引用 FAIL 使用论文原 `CommentWriter` 的批注文案。每个不同的共享格式规则 FAIL 生成独立 `Issue`，使用“材料 + 段落序号 + 共享 ruleId”的唯一规则码和 Reader 原段落 location；同一规则在同段多个 run 重复触发时去重。批注器按每个 FAIL issue 在同一原段落分别写一个 Word 批注。`problemCount` 按独立 FAIL 规则数计数。REVIEW 仍按段落聚合，不转换成 FAIL。
+
+格式证据适配器的入口为 `HandbookDocxFormatting.Sheet.parse(Document styles, Document theme, Document settings)`；保留单参数入口用于没有主题证据的文档。Reader 仅按 document 关系加载唯一、安全、包内且 ContentType 正确的主题和设置部件，不按固定文件名猜测，不跟随外部关系。主题字体同级优先于同槽显式字体，直接 run 格式覆盖继承样式；`a:ea`/`a:cs` 为空时，只能按 `w:themeFontLang` 的明确语言/脚本选择补充字体，例如 zh-CN→Hans、zh-TW→Hant。缺失或冲突证据保持未知，不能默认中文或用期望字体补值。完整段落继承链没有 `w:line` 时按论文解析器取默认单倍 240，缺省 `lineRule` 按共享规则的 auto 语义；段前间距与 docGrid 不能替代行距。缺失/循环样式链仍未知，显式非法行距保留 invalid 证据交由共享规则判断。
+
+签名规则只检查字段是否填写，不验证笔迹真实性。Reader 的 `Line.embeddedImage` 仅在图片引用关系唯一、为内部 image 关系、安全目标存在且非空、ContentType 为 image/* 时成立；裸 drawing、外部图片、缺失或空部件不能作为填写证据。Inspector 限定唯一签名标签的同段、同格后续段落或紧邻右格，止于下一标签、日期及格/行边界，不借用另一位签名、第二导师或后续材料的图片。明确文字/图片为 PASS，缺字段/空白/纯日期为 FAIL，重复标签、无法归属或解析的对象为 REVIEW。PASS 文案只说明填写证据，不宣称本人签名；不得为清除 REVIEW 修改未知状态或过滤结果。
+
+实现必须直接调用 `format-rules` 中论文正文使用的 `ParagraphFormatChecker`、`CitationFormatChecker` 和 `RuleSet.schoolV1()`；正文格式批注文案使用 `BodyFormatComments`，引用编号批注文案使用 `CitationFormatComments`（其来源为论文 `CommentWriter` 的既有文案）。手册模块只负责识别材料正文范围，并将 DOCX 段落/run 证据映射到共享格式模型；不得另写格式判定或批注文案。发现论文共享规则本身存在漏检时，应在共享规则层修正并让论文与手册共同使用，不得只给手册增加一套旁路规则。
+
+标题段落直接复用 `HeadingRules.check(HeadingFormatting, RuleSet)` 与 `HeadingRuleComments.suggestion(CheckResult)`，不再同时执行相冲突的正文格式规则。一级章号与标题之间为两个普通空格，二、三级为一个普通空格；编号内部空白、Tab、全角/NBSP/零宽分隔符及跨 run 证据按同一共享规则处理，不预先规范化为普通空格。`第 1章`、`第1 章` 与中文章号内部空白均为 `HEAD-01-SPACING` FAIL，保留既有 `HEADING_NUMBER_SPACING_MISMATCH` 原因码；批注应展示真正修正值（如“第1章”），不得把“章节序号内部不夹空格”这一规范说明当作替换文本。手册提取正文时，已识别的编号/样式标题即使以栏目名称开头且同段有正文（如 `3.1预期结果：系统应实现稳定运行`），也必须保留完整段落进入共享标题检查，不能裁掉编号后误当正文。普通栏目标签继续按既有材料边界处理；NFKC 只用于栏目定位，不能使未被共享规则识别的全角编号栏目冒充标题或污染答案字体检查，明确 Heading 样式仍按共享证据检查。各标题格式规则 FAIL 仍分别生成独立 Issue 和批注，不按段落合并。测试须穿过真实 DOCX Reader/Inspector，并覆盖正确普通空格、特殊空白、跨 run、同段栏目后缀和普通标签负例。
+
+参考文献检查复用 `format-rules` 的 `ReferenceEntryParser`、`ReferenceRules` 和 `ReferenceRuleComments`。手册适配器只识别开题报告中参考文献小节的范围、传递文本/编号/段落与 run 格式证据，并把共享 `SourceAddress` 映射到原始 `Line.location`；不得复制编号、类别、著录字段、集合规则或批注文案。REF-02、重复编号 REF-03、REF-05 和参考文献格式规则适用于纯文献表；依赖论文正文引用关系的规则不适用于手册。存在未解析非空候选时，不能按已解析条目数错误执行 REF-05，应 REVIEW；确认范围内零条时按 REF-05 执行零条判定，范围不唯一或证据不完整时 REVIEW。已确认的 Word 自动编号要传递共享 parser；无法解析的复杂编号返回 REVIEW。
+
+`ReferenceEntryModel.automaticNumbering` 表示该条目的编号来自 Word 生成的标签，不能仅凭段落有 `numPr` 就置 true。原文有手写 `[n]` 时，即使段落还带项目符号，也须保留手写编号及其空格检查。共享 REF-07 继续检查生成编号的连续性，但不诊断自动编号分隔符或为缺少分隔符证据生成 REVIEW；自动编号禁用策略由调用方的全文编号规则执行。回归须同时覆盖 `AutomaticNumberingPolicyTest`、`ReferenceRuleCheckerTest` 与共享 `ReferenceRulesTest`，避免共享规则迁移引入相反策略。
+
+括号与标点按字符字体槽判定：全角中文括号/标点走 East Asia，ASCII 半角括号/标点走 ascii；即使 `(`、`)` 独立位于 run 且没有字母或数字，也必须检查 ascii 字体。逐个判断实际使用的字体槽：任一已知槽不符即为 FAIL，不能被同一 run 的其他未知槽遮蔽；没有已知错误但缺少所需槽证据时才为 REVIEW，全部所需槽已知且正确时为 PASS。hAnsi 等未知槽不得作为已知不匹配，未使用槽缺失不影响判定；不得因 run 只含标点而 PASS，也不得要求所有括号统一形态。共享 `ParagraphFormatChecker.checkFont` 的候选范围同时适用于论文与手册正文。
+
+Word 批注调用 `ReferenceRuleComments.wordComment(CheckResult)`，报告建议调用 `reportSuggestion(CheckResult)`，不能用报告断言覆盖历史 Word 文案。前者以论文原 `CommentWriter` 为来源，后者以原 `RuleDescriptions` 为来源；重复编号、引用范围不匹配、页码连接号空格使用论文报告中已有的精确建议，避免把不适用的正文引用顺序或缺字段说明套到手册问题。不得把这几个适配分支宣称为原 Word 文案逐字保留。
+
+参考文献 FAIL 必须按共享规则码与真实源段落分组；同一段落同一规则的重复发现可去重，不同段落即使规则相同也必须生成不同 issue，并使用唯一规则码和该段单一 `Line.location`。集合规则使用其共享 finding 的真实源位置。禁止把多条 `location` 用“；”拼成一个 issue：`HandbookMarkedDocument.resolveAnchor` 的精确接口只接受单位置，串联会丢失锚点而退为文末批注。例如两条文献都违反 REF-FONT，应有两条 FAIL 和两条分别锚定各自文献段落的批注；source 无法唯一映射时须 REVIEW，不能用虚假段落位置生成 FAIL。
 
 技术状态为 `PENDING / PROCESSING / SUCCESS / FAILED`；`SUCCESS` 仅表示处理完成。材料识别为 `FOUND / NOT_FOUND / AMBIGUOUS`，覆盖为 `CHECKED / UNAVAILABLE`，规则状态为 `PASS / FAIL / REVIEW / NOT_APPLICABLE`：
 
@@ -128,7 +148,7 @@ succeed 抛异常不能证明回滚：先重读数据库，已 SUCCESS、新 att
 ## 5. 正常、基准与异常案例
 
 - 正常：合订 DOCX 唯一识别两项目标并完成检查，发布一份不可变结果；本人/当前导师可读，其他材料不出现。
-- 基准：两项均 FOUND + CHECKED、无 FAIL 但有一个签名真实性 REVIEW，overall 为 NO_ISSUES_IN_CHECKED_SCOPE，reviewCount=1；不宣称整本手册合格。
+- 基准：两项均 FOUND + CHECKED、无 FAIL 且字段有明确填写证据时可无 REVIEW；复杂对象无法归属时保留 REVIEW，overall 为 NO_ISSUES_IN_CHECKED_SCOPE；不宣称整本手册合格或签名真实。
 - 异常材料：任务书只在目录中出现，实际未识别；任务书为 NOT_FOUND + UNAVAILABLE、problemCount=null，总体 INCOMPLETE，即使总 FAIL 数为 0。
 - 异常执行：attempt 1 完成回执丢失，重读已 SUCCESS 时不再失败；重读已 attempt 2 时不能写旧结果；解析器超时但未退出时下一次受控 BUSY，不新增解析线程。
 
@@ -139,7 +159,9 @@ succeed 抛异常不能证明回滚：先重读数据库，已 SUCCESS、新 att
 - `HandbookResultTest`、`HandbookTasksTest`：恰好两种材料、版本/重复规则/汇总拒绝，REVIEW 与 INCOMPLETE 分离，批注清单 attempt/大小/SHA-256 校验，四类生命周期事务 timeout 均为 60 秒。
 - `HandbookInspectionTest`：原稿确认前不可领取；30 秒重试、最多 3 次、租约边界、终态结果不可覆盖、失败原稿仍可下载。
 - `HandbookWorkerTest`：实际大小和哈希、忽略错误 Content-Length、无效 DOCX 不重试；验证批注 DOCX 上传先于 SUCCESS，artifact 清单绑定当前 attempt；预中断不读 COS 且标志保留；忽略中断的解析器先超时后 BUSY、无第二解析线程；提交回执不明时重读清单并保留已发布/未知产物、fencing 拒绝清理精确 attempt 前缀，原稿保留、临时文件清理。
-- `HandbookInspectorTest`：真实结构、标题变体、目录排除、缺失/重复、表内结构及不确定证据，不把样本个人信息固化为规则。
+- `HandbookInspectorTest`：真实结构、标题变体、目录排除、缺失/重复、表内结构及不确定证据，不把样本个人信息固化为规则；参考文献不进入正文缩进检查，未解析条目数量为 REVIEW，明确空表为数量 FAIL；同一 REF 规则在不同段落失败时保留独立单段位置和唯一规则码。
+- `HandbookSpacingEvidenceTest`、`HandbookThemeFontsTest`、`HandbookRelatedPartsTest`、`HandbookSignatureEvidenceTest`：完整链默认单倍、未知/循环链及非法值；真实主题语言与覆盖顺序；内部部件路径/关系/类型/大小边界；签名填写范围、日期/占位、跨签名图片不得借用及不可解析证据。错误示例：见到 theme 直接未知、见到签名标签一律 REVIEW；正确示例：读取真实主题并解析字体、按字段局部证据判定填写状态。
+- `ParagraphFormatCheckerTest`、`CitationFormatCheckerTest`、`ReferenceRulesTest`：独立全角/ASCII 括号 run 的正确字体通过、错误字体 FAIL、缺少字体证据 REVIEW；引用覆盖错误/正确字体、上标、未知证据、跨 run 匹配及从正文候选剔除；共享 Word 批注文案与报告建议按各自来源断言。`HandbookInspectorTest` 须穿过真实 Reader/Inspector 证明上标引用只生成共享 CITE-01 规则批注。`HandbookMarkedDocumentTest`：至少两条文献同一规则失败时，新增批注数等于 FAIL，且每个批注 ID 的 start/end/reference 都位于对应真实文献段落，不能只验证 comment 总数或落在文末的批注。
 - `HandbookServiceTest`：安全上传、预留锁内账号删除/停用/强制改密/角色变化拒绝且不写历史或 COS、实际流上限、精确补偿前缀、未知提交回执不删原稿、本人/当前导师授权、排队下载前撤权、批注后手册可用状态/原稿完整性/失败恢复/流关闭清理与幂等性，以及分页边界。
 - `HandbookPersistenceIntegrationTest`：真实 PostgreSQL/Flyway V8、JSONB 往返、数据库约束、微秒令牌与过期 attempt 拒绝、关系变更后的历史/详情/下载授权；替身不能代替行锁/数据库验收。
 - `frontend/src/features/handbooks/{HandbookPages,HandbookFlows}.test.tsx`、`handbook-state.test.ts`：上传/轮询/完成/失败后重传、仅两项、异常 DTO、401/403/404 隐藏缓存、身份切换迟到响应不能导航或污染缓存。
