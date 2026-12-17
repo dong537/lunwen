@@ -9,6 +9,10 @@ public final class RuleDescriptions {
 
   public static String name(String ruleId) {
     if (ruleId == null) return "格式检查";
+    if (cn.luwneshacha.thesis.report.ReferenceRuleComments.handles(ruleId))
+      return cn.luwneshacha.thesis.report.ReferenceRuleComments.name(ruleId);
+    if (cn.luwneshacha.thesis.report.AutomaticNumberingComments.handles(ruleId))
+      return cn.luwneshacha.thesis.report.AutomaticNumberingComments.name(ruleId);
     return switch (ruleId) {
       case "NUMBERING-01" -> "自动编号";
       case "PAGE-01" -> "页边距"; case "PAGE-04", "PAGE-05" -> "页码格式";
@@ -99,10 +103,6 @@ public final class RuleDescriptions {
       case "EQ-01" -> "公式编号"; case "EQ-02" -> "公式编号字体字号";
       case "EQ-03" -> "公式对齐"; case "EQ-04" -> "公式正文引用";
       case "EQ-05" -> "公式编号连续性"; case "EQ-06" -> "公式对象格式"; case "EQ-07" -> "公式变量说明";
-      case "REF-02" -> "参考文献类型标识"; case "REF-03" -> "参考文献引用和顺序";
-      case "REF-04" -> "参考文献著录格式"; case "REF-05" -> "参考文献数量";
-      case "REF-07" -> "参考文献编号"; case "REF-FONT" -> "参考文献字体";
-      case "REF-SIZE" -> "参考文献字号"; case "REF-LINE" -> "参考文献行距";
       case "SECTION-REQUIRED" -> "必需章节";
       case "COVER-05" -> "封面必填字段";
       case "CITE-01" -> "正文文献引用";
@@ -117,6 +117,10 @@ public final class RuleDescriptions {
   }
 
   public static String reason(CheckResult result) {
+    if (result != null && cn.luwneshacha.thesis.report.ReferenceRuleComments.handles(result.ruleId()))
+      return cn.luwneshacha.thesis.report.ReferenceRuleComments.reason(result);
+    if (result != null && cn.luwneshacha.thesis.report.AutomaticNumberingComments.handles(result.ruleId()))
+      return cn.luwneshacha.thesis.report.AutomaticNumberingComments.reason(result);
     String code = result.reasonCode();
     if (code == null || code.isBlank()) return "未达到学校论文格式要求";
     if ("INDENT_EVIDENCE_INVALID".equals(code)) return "缩进设置存在冲突或数值无法读取，不能按规范判定为正确";
@@ -301,10 +305,6 @@ public final class RuleDescriptions {
       case "REFERENCE_NUMBER_DUPLICATE" -> "参考文献编号重复";
       case "REFERENCE_NUMBER_SEQUENCE_MISMATCH" -> "参考文献编号没有连续排列";
       case "REFERENCE_NUMBER_INVALID" -> "参考文献编号格式不正确";
-      case "REFERENCE_NUMBER_SPACING_MISMATCH" -> "参考文献编号与文献内容之间不是一个普通半角空格";
-      case "REFERENCE_PAGE_RANGE_SPACING" -> "页码范围连接号两侧有多余空格";
-      case "REFERENCE_FIELDS_MISSING" -> "参考文献著录字段不完整或无效：" + referenceMissingFields(result);
-      case "REFERENCE_ORDER_MISMATCH" -> "参考文献顺序与正文首次引用顺序不一致";
       case "SECTION_TITLE_BLANK_LINE_MISSING" -> "标题与正文之间没有空一行";
       case "TABLE_CAPTION_NOT_CENTERED" -> "表题没有居中";
       case "TABLE_CONTINUATION_CAPTION_NOT_RIGHT" -> "续表标记没有右对齐";
@@ -318,39 +318,17 @@ public final class RuleDescriptions {
   }
 
   public static String suggestion(CheckResult result) {
-    if ("AUTOMATIC_NUMBERING_FORBIDDEN".equals(result.reasonCode())) {
-      if ("自动序号".equals(result.actual()) || "行内自动编号".equals(result.actual()))
-        return "请保留此处显示的序号，仅将此处自动序号转换为普通文字，或删除该自动序号后手动输入原序号；保留周围文字。";
-      return "先记下当前序号，在 Word/WPS 的“开始”中取消该段的编号或多级列表，再手动输入原序号。"
-          + "参考文献写成“[1] 作者…”（编号后一个普通空格）；一级标题序数后两个普通空格；"
-          + "二、三级标题编号后一个普通空格。";
-    }
-    if ("AUTOMATIC_NUMBERING_UNCONFIRMED".equals(result.reasonCode()))
-      return "请在 Word/WPS 中检查此处编号；如为自动编号列表，先记下当前序号，再取消该段的编号或多级列表并手动输入原序号；"
-          + "如为自动序号域，保留此处显示的序号，仅将该序号转换为普通文字。";
+    if (result != null && cn.luwneshacha.thesis.report.ReferenceRuleComments.handles(result.ruleId()))
+      return cn.luwneshacha.thesis.report.ReferenceRuleComments.reportSuggestion(result);
+    if (result != null && cn.luwneshacha.thesis.report.AutomaticNumberingComments.handles(result.ruleId()))
+      return cn.luwneshacha.thesis.report.AutomaticNumberingComments.suggestion(result);
     if ("HEADING_JOINED_TO_BODY".equals(result.reasonCode())) {
       String format = "三级标题独立成段".equals(result.expected()) ? "小四号黑体" : "四号黑体";
       return "“" + result.actual() + "”与上一段正文连在同一段落。请将光标放在该标题编号前，按 Enter 回车键，"
           + "使标题独立成段，保留标题的" + format + "，不要改成正文的宋体。";
     }
-    if ("REFERENCE_PAGE_RANGE_SPACING".equals(result.reasonCode()))
-      return "请删除页码范围连接号两侧的空格，写成“140-145”这样的格式。";
-    if ("REFERENCE_FIELDS_MISSING".equals(result.reasonCode()))
-      return "请按该文献类型补齐或修正：" + referenceMissingFields(result) + "。";
     if ("KEYWORD_LABEL_MISMATCH".equals(result.reasonCode()))
       return "将“关键字：”改为“关键词：”；保留后面的关键词，并检查末尾不要有标点。";
-    if ("REFERENCE_NUMBER_SPACING_MISMATCH".equals(result.reasonCode())) {
-      String actual = result.actual() == null ? "" : result.actual();
-      if (actual.contains("没有空格"))
-        return "参考文献编号后缺少空格；请在编号后补一个普通半角空格，再接作者姓名。";
-      if (actual.startsWith("编号后连续 ")) {
-        String count = actual.substring("编号后连续 ".length()).split(" ", 2)[0];
-        return "参考文献编号后有 " + count + " 个普通半角空格；请删去多余空格，只保留一个，再接作者姓名。";
-      }
-      if (actual.contains("空白字符不符合要求"))
-        return "参考文献编号后使用的空白符号不符合要求；请换成一个普通半角空格，再接作者姓名。";
-      return "参考文献编号与作者姓名之间只保留一个普通半角空格。";
-    }
     if ("HEADING_NUMBER_INTERNAL_WHITESPACE".equals(result.reasonCode()))
       return "编号写成了“" + result.actual() + "”，请删除编号内部的空格，改为“" + result.expected()
           + "”。编号与标题文字之间保留一个普通空格。";
@@ -375,7 +353,7 @@ public final class RuleDescriptions {
       return "请将“Keywords”标签（含冒号）加粗；冒号后的空格和关键词正文保持常规字重。";
     }
     if ("BODY-INDENT".equals(result.ruleId()) || "ABSTRACT-INDENT".equals(result.ruleId()))
-      return indentSuggestion(result);
+      return BodyFormatComments.indentSuggestion(result);
     if (result.judgement() == Judgement.REVIEW) {
       return switch (result.reasonCode()) {
         case "CITATION_FORMAT_UNKNOWN" -> "请在 Word 中检查该引用的字体、字号和上标状态；确认确实不符合规范后再调整。";
@@ -473,7 +451,7 @@ public final class RuleDescriptions {
       case "CITE-01" -> "将引用编号设为小四号 Times New Roman，并设置为上标。";
       case "BODY-FONT" -> "正文中文改为宋体，字母和数字改为 Times New Roman。";
       case "BODY-SIZE" -> "将正文统一调整为学校规范要求的字号。";
-      case "BODY-INDENT", "ABSTRACT-INDENT" -> indentSuggestion(result);
+      case "BODY-INDENT", "ABSTRACT-INDENT" -> BodyFormatComments.indentSuggestion(result);
       case "BODY-LINE" -> "将正文段落行距调整为 1.5 倍。";
       case "BODY-SCOPE" -> "确认论文包含清晰的正文一级章节标题后重新检查，避免正文被识别为摘要或目录内容。";
       case "ABSTRACT-KEYWORD-ALIGN" -> "将中文关键词段落设为两端对齐。";
@@ -549,21 +527,6 @@ public final class RuleDescriptions {
       case "EQ-04" -> "在正文相关位置补充对该公式的引用。";
       case "EQ-06" -> "该公式以 MathType、OLE 或图片形式保存，文档 XML 无法读取内部字体、变量斜体、上下标和内部结构；如需系统检查这些内容，请转换为 Word 原生公式。";
       case "EQ-07" -> "在公式下方补充各变量的名称和单位。";
-      case "REF-02" -> "按文献类型补充对应标识，如 [M]、[J]、[D] 或 [EB/OL]。";
-      case "REF-03" -> switch (result.reasonCode()) {
-        case "REFERENCE_NOT_CITED" -> "为这条文献补充正文引用；如不再使用，请删除该条目。";
-        case "CITED_REFERENCE_MISSING" -> "为正文中的引用编号补充对应的文末条目。";
-        case "CITATION_RANGE_MISMATCH" -> "检查正文中的引用范围，确保每个编号都有对应的文末参考文献。";
-        case "REFERENCE_ORDER_MISMATCH" -> "按文献在正文中首次出现的顺序重新排列编号。";
-        case "REFERENCE_NUMBER_DUPLICATE" -> "检查并修正重复的参考文献编号。";
-        default -> "检查正文引用与文末编号，并按首次引用顺序排列。";
-      };
-      case "REF-04" -> "按文献类别补齐该条目的必要信息，并统一标点格式。";
-      case "REF-05" -> "参考文献补足到至少 10 篇。";
-      case "REF-07" -> "参考文献编号从 [1] 开始，按正文首次引用顺序连续排列。";
-      case "REF-SIZE" -> "参考文献内容统一使用小四号字。";
-      case "REF-FONT" -> "参考文献中文及全角标点用宋体，字母、数字及半角标点用 Times New Roman。";
-      case "REF-LINE" -> "将参考文献段落行距调整为 1.5 倍。";
       case "APP-01" -> "附录按 A、B、C 顺序编号，并在附录图、表、公式编号前加对应字母。";
       case "APP-02-SPACING" -> "附录标题按“附    录”书写，中间留四个空格。";
       case "APP-03" -> "将“附    录”总标题设置为从新页开始；没有明确分页证据时先在 Word 中确认实际版面。";
@@ -585,51 +548,11 @@ public final class RuleDescriptions {
     };
   }
 
-  private static String referenceMissingFields(CheckResult result) {
-    String actual = result.actual();
-    String marker = "；缺少";
-    int start = actual == null ? -1 : actual.lastIndexOf(marker);
-    String fields = start < 0 ? "" : actual.substring(start + marker.length()).strip();
-    return fields.isEmpty() ? "该文献类型要求的著录字段" : fields;
-  }
-
   private static String tableBorderSuggestion(CheckResult result) {
     String locations = result.expected().replace("顶线", "首行的上边框")
         .replace("表头下横线", "表头行的下边框")
         .replace("底线", "末行的下边框");
     return "请在 Word 中为" + locations + "补上横线。";
-  }
-
-  private static String indentSuggestion(CheckResult result) {
-    String section = "ABSTRACT-INDENT".equals(result.ruleId()) ? "摘要正文" : "正文";
-    String actual = result.actual() == null ? "" : result.actual();
-    java.util.regex.Matcher count = java.util.regex.Pattern
-        .compile("文字前有 (\\d+) 个文字空白").matcher(actual);
-    if (count.find()) {
-      String quantity = count.group(1);
-      if ("INDENT_TEXT_WHITESPACE".equals(result.reasonCode()))
-        return section + "文字开头有 " + quantity + " 个空白字符，请删除该空白，保留段落首行缩进为 2 字符。";
-      String measuredIndent = indentMeasurement(actual, result.expected());
-      return section + "段首有 " + quantity + " 个空白，" + measuredIndent
-          + "请删掉这些空白，并在段落设置中将首行缩进调整为 2 字符。";
-    }
-    java.util.regex.Matcher overallLeft = java.util.regex.Pattern
-        .compile("整体左缩进 (\\d+) twips").matcher(actual);
-    if (overallLeft.find()) {
-      int twips = Integer.parseInt(overallLeft.group(1));
-      return section + "没有设置首行缩进；当前设置的是整体左缩进约为 "
-          + twipsToCentimeters(twips) + " 厘米，不能替代首行缩进。请在 Word 的“段落”设置中把“特殊格式”设为“首行”，并将首行缩进设为 2 字符。";
-    }
-    java.util.regex.Matcher overallLeftChars = java.util.regex.Pattern
-        .compile("整体左缩进 (\\d+) chars").matcher(actual);
-    if (overallLeftChars.find()) {
-      int hundredthsOfCharacter = Integer.parseInt(overallLeftChars.group(1));
-      return section + "没有设置首行缩进；当前设置的是整体左缩进 "
-          + (hundredthsOfCharacter / 100.0) + " 字符，不能替代首行缩进。请在 Word 的“段落”设置中把“特殊格式”设为“首行”，并将首行缩进设为 2 字符。";
-    }
-    String measuredIndent = indentMeasurement(actual, result.expected());
-    return section + measuredIndent
-        + "请在 Word 的“段落”设置中将“特殊格式”设为“首行”，缩进量设为 2 字符。";
   }
 
   private static String tocSpacingSuggestion(CheckResult result) {
@@ -669,45 +592,6 @@ public final class RuleDescriptions {
         : actual.contains("无法读取") ? "未能读取到有效的目录左侧缩进设置。"
         : "";
     return detail + "一级目录条目应顶格，左侧缩进为 0 字符。请选中该条目，在段落设置中将“左侧缩进”设为 0 字符；不要用行首空格代替。目录不要求首行缩进。";
-  }
-
-  private static String indentMeasurement(String actual, String expected) {
-    Integer actualTwips = indentTwips(actual);
-    Integer expectedTwips = indentTwips(expected);
-    if (actualTwips != null && expectedTwips != null) {
-      return "首行缩进约为 " + twipsToCentimeters(actualTwips) + " 厘米，规范要求 2 字符（约 "
-          + twipsToCentimeters(expectedTwips) + " 厘米）；";
-    }
-    java.util.regex.Matcher actualChars = java.util.regex.Pattern.compile("(-?\\d+) chars").matcher(actual);
-    if (actualChars.find()) {
-      try {
-        java.math.BigDecimal chars = new java.math.BigDecimal(actualChars.group(1))
-            .divide(new java.math.BigDecimal("100"));
-        return "首行缩进为 " + chars.stripTrailingZeros().toPlainString()
-            + " 字符，规范要求 2 字符；";
-      } catch (NumberFormatException ignored) {
-        return "首行缩进未达到规范要求的 2 字符；";
-      }
-    }
-    if ("0".equals(actual) || "未设置首行缩进".equals(actual))
-      return "本段没有设置首行缩进，规范要求 2 字符；";
-    return "首行缩进未达到规范要求的 2 字符；";
-  }
-
-  private static Integer indentTwips(String value) {
-    java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(-?\\d+) twips").matcher(value);
-    if (!matcher.find()) return null;
-    try {
-      return Integer.valueOf(matcher.group(1));
-    } catch (NumberFormatException ignored) {
-      return null;
-    }
-  }
-
-  private static String twipsToCentimeters(int twips) {
-    return new java.math.BigDecimal(twips).multiply(new java.math.BigDecimal("2.54"))
-        .divide(new java.math.BigDecimal("1440"), 2, java.math.RoundingMode.HALF_UP)
-        .toPlainString();
   }
 
   private static String lowerHeadingMarkerSuggestion(CheckResult result) {

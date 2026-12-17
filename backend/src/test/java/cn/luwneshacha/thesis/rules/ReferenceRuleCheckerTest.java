@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cn.luwneshacha.thesis.document.ParagraphModel;
 import cn.luwneshacha.thesis.document.ParsedDocument;
-import cn.luwneshacha.thesis.document.ReferenceParser;
 import cn.luwneshacha.thesis.document.ReferenceEntryModel;
 import cn.luwneshacha.thesis.document.RunModel;
 import cn.luwneshacha.thesis.document.SourceAddress;
@@ -27,8 +26,8 @@ class ReferenceRuleCheckerTest {
         p("[4] 张美金. 网络资料[EB/OL]. [2024-01-01]. https://example.edu/paper"),
         p("[5] 王五. 缺少访问日期[EB/OL]. https://example.edu/page"));
 
-    var references = new ReferenceParser().parse(paragraphs);
-    var results = new ReferenceRuleChecker().check(references);
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(paragraphs);
+    var results = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references);
     var formatFailures = results.stream().filter(result -> result.ruleId().equals("REF-04")).toList();
 
     assertEquals(List.of("REFERENCE_FIELDS_MISSING", "REFERENCE_FIELDS_MISSING", "REFERENCE_FIELDS_MISSING"),
@@ -43,7 +42,7 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void checksPublicationPlaceAndPagesForPrintedBooksProceedingsThesesAndReports() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[1] 甲. 书名[M]. 北京：科学出版社，2024：1-5."),
         p("[2] 乙. 学位论文[D]. 四川大学，2022：1-5."),
@@ -52,7 +51,7 @@ class ReferenceRuleCheckerTest {
         p("[5] 戊. 学位论文[D]. 四川：四川大学，2022：1-5."),
         p("[6] 己. 书名[M]. 科学出版社，2024：1-5.")));
 
-    var findings = new ReferenceRuleChecker().check(references).stream()
+    var findings = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_FIELDS_MISSING"))
         .toList();
 
@@ -67,13 +66,13 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void checksPrintedJournalIssueWithoutRequiringASeparateVolume() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[1] 甲. 文章[J]. 期刊名，2024，10(2)：22-30."),
         p("[2] 乙. 文章[J]. 期刊名，2024，10：22-30."),
         p("[3] 丙. 文章[J]．期刊名，2024，(4)：12-13.")));
 
-    var findings = new ReferenceRuleChecker().check(references).stream()
+    var findings = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_FIELDS_MISSING"))
         .toList();
 
@@ -84,11 +83,11 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void checksJournalIssueEvenWhenPageNumbersAreAlsoMissing() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[1] 作者. 文章[J]. 期刊名，2024.")));
 
-    var finding = new ReferenceRuleChecker().check(references).stream()
+    var finding = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_FIELDS_MISSING"))
         .findFirst().orElseThrow();
 
@@ -98,24 +97,24 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void acceptsChineseAndFullWidthPeriodsAfterCategoryMarkers() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[1] 作者. 文章[J]．期刊名，2024，1(1)：1-2."),
         p("[2] 作者. 文章[J]。期刊名，2024，1(1)：1-2.")));
 
     assertEquals(List.of("J", "J"), references.stream().map(reference -> reference.category()).toList());
     assertTrue(references.stream().noneMatch(reference -> reference.needsReview()));
-    assertTrue(new ReferenceRuleChecker().check(references).stream()
+    assertTrue(cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .noneMatch(result -> result.ruleId().equals("REF-04")));
   }
 
   @Test
   void reportsOnlineJournalMissingJournalSourceEvenWhenUrlAndAccessDateExist() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[1] 作者. 文章题名[J/OL]. 2024：15-20. [2025-02-03]. https://example.edu/article")));
 
-    var results = new ReferenceRuleChecker().check(references);
+    var results = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references);
 
     assertTrue(results.stream().anyMatch(result -> result.ruleId().equals("REF-04")
         && result.reasonCode().equals("REFERENCE_FIELDS_MISSING")
@@ -124,11 +123,11 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void doesNotAcceptAccessDateAsOnlineJournalPublicationYear() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[1] 作者. 文章题名[J/OL]. [2024-02-01]. https://example.edu/article")));
 
-    var results = new ReferenceRuleChecker().check(references);
+    var results = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references);
 
     assertTrue(results.stream().anyMatch(result -> result.ruleId().equals("REF-04")
         && result.reasonCode().equals("REFERENCE_FIELDS_MISSING")
@@ -137,7 +136,7 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void acceptsCommaSeparatedOnlineJournalPagesButStillRequiresPublicationYear() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[10] 余志锐,程铁栋. 基于邻域优先的多级均值椒盐噪声滤波算法 [J/OL]. "
             + "电子测量技术, 1-10[2026-05-27]. https://example.edu/article")));
@@ -146,7 +145,7 @@ class ReferenceRuleCheckerTest {
     assertEquals("1-10", reference.pagesText());
     assertNull(reference.yearText());
 
-    var fieldFinding = new ReferenceRuleChecker().check(references).stream()
+    var fieldFinding = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .filter(result -> result.ruleId().equals("REF-04"))
         .findFirst()
         .orElseThrow();
@@ -156,7 +155,7 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void recognizesPlusSeparatedPagesAndStillReportsReferencesWithoutPages() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[1] 作者. 文章一[J]. 期刊名，2025，21(08)：83-85+67."),
         p("[2] 作者. 文章二[J]. 期刊名，2025，15(02)：144-146+150."),
@@ -166,7 +165,7 @@ class ReferenceRuleCheckerTest {
     assertEquals(java.util.Arrays.asList("83-85+67", "144-146+150", "72-73+62", null),
         references.stream().map(ReferenceEntryModel::pagesText).toList());
 
-    var fieldFailures = new ReferenceRuleChecker().check(references).stream()
+    var fieldFailures = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .filter(result -> result.ruleId().equals("REF-04"))
         .toList();
 
@@ -177,12 +176,12 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void distinguishesMalformedPageRangeSpacingFromMissingPages() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[1] 作者. 期刊文章[J]. 期刊名，2024，1(2)：140- 145."),
         p("[2] 作者. 缺少页码[J]. 期刊名，2024，1(3).")));
 
-    var results = new ReferenceRuleChecker().check(references);
+    var results = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references);
     var pageFormatFinding = results.stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_PAGE_RANGE_SPACING"))
         .findFirst()
@@ -202,18 +201,18 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void acceptsNewspaperEditionPageWithoutReportingItMissing() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[1] 邓辉. 校训雷同，缺失是什么？[N]. 光明日报，2013-03-06(08).")));
 
     assertEquals("08", references.get(0).pagesText());
-    assertTrue(new ReferenceRuleChecker().check(references).stream()
+    assertTrue(cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .noneMatch(result -> result.reasonCode().equals("REFERENCE_FIELDS_MISSING")));
   }
 
   @Test
   void parsesSupplementaryPagesFromAnOnlineJournalReference() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("[7] 余志锐,程铁栋. 基于邻域优先的多级均值椒盐噪声滤波算法 [J/OL]. 电子测量技术,2004,(7):83-85+67.")));
 
@@ -223,7 +222,7 @@ class ReferenceRuleCheckerTest {
 
   @Test
   void requiresExactlyOneOrdinarySpaceAfterReferenceNumber() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("References"),
         p("[1]Author. Title[J]. Journal, 2024, 1(1): 1-2."),
         p("[2]  Author. Title[J]. Journal, 2024, 1(1): 1-2."),
@@ -231,26 +230,26 @@ class ReferenceRuleCheckerTest {
         p("[4]\u00a0Author. Title[J]. Journal, 2024, 1(1): 1-2."),
         p("[5] Author. Title[J]. Journal, 2024, 1(1): 1-2.")));
 
-    var spacingFindings = new ReferenceRuleChecker().check(references).stream()
+    var spacingFindings = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_NUMBER_SPACING_MISMATCH"))
         .toList();
 
     assertEquals(4, spacingFindings.size());
     assertTrue(spacingFindings.stream().allMatch(result -> result.ruleId().equals("REF-07")));
-    assertTrue(new ReferenceRuleChecker().check(references).stream()
+    assertTrue(cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .noneMatch(result -> result.reasonCode().equals("REFERENCE_NUMBER_SPACING_MISMATCH")
             && result.actual() != null && result.actual().contains("[5]")));
   }
 
   @Test
   void checksSpacingAndFieldsForFullWidthAndMixedReferenceBrackets() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("参考文献"),
         p("［1］作者. 学位论文［D］. 四川大学，2024：1-5."),
         p("[2］ 作者. 期刊文章［J]. 期刊名，2024，10(2)：6-8."),
         p("［3] 作者. 专著[M］. 北京：出版社，2023：9-12.")));
 
-    var findings = new ReferenceRuleChecker().check(references);
+    var findings = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references);
     assertEquals(1, findings.stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_NUMBER_SPACING_MISMATCH"))
         .count());
@@ -265,7 +264,7 @@ class ReferenceRuleCheckerTest {
     String text = "[1]Author. Title[M]. Publisher, 2024.";
     var reference = numberedReference(text);
 
-    var finding = new ReferenceRuleChecker().check(List.of(reference)).stream()
+    var finding = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(List.of(reference)).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_NUMBER_SPACING_MISMATCH"))
         .findFirst()
         .orElseThrow();
@@ -279,7 +278,7 @@ class ReferenceRuleCheckerTest {
     String text = "[1]  Author. Title[M]. Publisher, 2024.";
     var reference = numberedReference(text);
 
-    var finding = new ReferenceRuleChecker().check(List.of(reference)).stream()
+    var finding = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(List.of(reference)).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_NUMBER_SPACING_MISMATCH"))
         .findFirst()
         .orElseThrow();
@@ -293,7 +292,7 @@ class ReferenceRuleCheckerTest {
     String text = "[1]\u00A0Author. Title[M]. Publisher, 2024.";
     var reference = numberedReference(text);
 
-    var finding = new ReferenceRuleChecker().check(List.of(reference)).stream()
+    var finding = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(List.of(reference)).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_NUMBER_SPACING_MISMATCH"))
         .findFirst()
         .orElseThrow();
@@ -307,7 +306,7 @@ class ReferenceRuleCheckerTest {
     String text = "[1] \u00A0Author. Title[M]. Publisher, 2024.";
     var reference = numberedReference(text);
 
-    var finding = new ReferenceRuleChecker().check(List.of(reference)).stream()
+    var finding = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(List.of(reference)).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_NUMBER_SPACING_MISMATCH"))
         .findFirst()
         .orElseThrow();
@@ -323,9 +322,9 @@ class ReferenceRuleCheckerTest {
         List.of(new RunModel(rawText, null, null, null, 24, false, A)),
         null, null, null, null, null,
         new SourceAddress("word/document.xml", List.of(1), 0, rawText.length()), null);
-    var reference = new ReferenceParser().parse(List.of(p("References"), paragraph)).get(0);
+    var reference = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(p("References"), paragraph)).get(0);
 
-    var finding = new ReferenceRuleChecker().check(List.of(reference)).stream()
+    var finding = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(List.of(reference)).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_NUMBER_SPACING_MISMATCH"))
         .findFirst()
         .orElseThrow();
@@ -341,9 +340,9 @@ class ReferenceRuleCheckerTest {
         List.of(new RunModel(rawText, null, null, null, 24, false, A)),
         null, null, null, null, null,
         new SourceAddress("word/document.xml", List.of(1), 0, rawText.length()), null);
-    var reference = new ReferenceParser().parse(List.of(p("References"), paragraph)).get(0);
+    var reference = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(p("References"), paragraph)).get(0);
 
-    var finding = new ReferenceRuleChecker().check(List.of(reference)).stream()
+    var finding = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(List.of(reference)).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_NUMBER_SPACING_MISMATCH"))
         .findFirst()
         .orElseThrow();
@@ -359,7 +358,7 @@ class ReferenceRuleCheckerTest {
         "Author. Title[M]. Publisher, 2024.", "M", false,
         null, null, null, null, null, null, null, 0, 0, true);
 
-    var findings = new ReferenceRuleChecker().check(List.of(reference));
+    var findings = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(List.of(reference));
     assertFalse(findings.stream().anyMatch(result -> result.reasonCode().startsWith("REFERENCE_NUMBER_SPACING")));
     assertTrue(findings.stream().anyMatch(result -> result.ruleId().equals("REF-04")),
         "著录字段检查仍独立执行");
@@ -372,19 +371,19 @@ class ReferenceRuleCheckerTest {
         "Author. Title[M]. Publisher, 2024.", "M", false,
         null, null, null, null, null, null, null, null, null, true);
 
-    var findings = new ReferenceRuleChecker().check(List.of(reference));
+    var findings = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(List.of(reference));
     assertFalse(findings.stream().anyMatch(result -> result.reasonCode().startsWith("REFERENCE_NUMBER_SPACING")));
     assertTrue(findings.stream().anyMatch(result -> result.ruleId().equals("REF-04")));
   }
 
   @Test
   void checksSequenceIndependentlyOfTheProhibitedAutomaticReferenceNumbering() {
-    var references = new ReferenceParser().parse(List.of(
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(
         p("References"),
         automaticReference("Author. Title[M]. Publisher, 2024.", "1.", 0, 0),
         automaticReference("Author. Title[M]. Publisher, 2024.", "3.", 1, 0)));
 
-    var findings = new ReferenceRuleChecker().check(references).stream()
+    var findings = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_NUMBER_SEQUENCE_MISMATCH"))
         .toList();
 
@@ -404,7 +403,7 @@ class ReferenceRuleCheckerTest {
         p("致谢"),
         p("致谢中的内容不应进入参考文献统计。"));
 
-    var references = new ReferenceParser().parse(paragraphs);
+    var references = cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(paragraphs);
 
     assertEquals(1, references.size());
     assertEquals("作者. 题名. 出版社，2024.", references.get(0).text());
@@ -412,8 +411,8 @@ class ReferenceRuleCheckerTest {
     assertNull(references.get(0).category());
 
     var document = new ParsedDocument("source", paragraphs, List.of(), List.of(), List.of(), List.of(), references);
-    var collectionFindings = new ReferenceCollectionRuleModule().check(document, RuleSet.schoolV1());
-    var formattingFindings = new ReferenceRuleChecker().check(references);
+    var collectionFindings = new ReferenceAuditRuleModule().check(document, RuleSet.schoolV1());
+    var formattingFindings = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references);
 
     assertTrue(collectionFindings.stream().anyMatch(finding -> finding.ruleId().equals("REF-05")
         && finding.actual().equals("1")));

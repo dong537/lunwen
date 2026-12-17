@@ -26,13 +26,11 @@ public final class RuleEngine {
       new CoverRuleChecker(paragraphFormatChecker),
       new EquationRuleModule(),
       new ImageRuleChecker(),
-      new ReferenceRuleChecker(),
-      new ReferenceFormatRuleChecker(paragraphFormatChecker),
+      new ReferenceAuditRuleModule(),
       new CitationRuleModule(headingRuleChecker),
       new AppendixRuleModule(),
       new HeadingDocumentRuleModule(headingRuleChecker, paragraphFormatChecker),
-      new TableRuleModule(renderedLayout),
-      new ReferenceCollectionRuleModule()));
+      new TableRuleModule(renderedLayout)));
   }
 
   public List<CheckResult> check(ParsedDocument document, RuleSet rules) {

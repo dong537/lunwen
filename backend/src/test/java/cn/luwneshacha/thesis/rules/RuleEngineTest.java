@@ -2745,7 +2745,7 @@ class RuleEngineTest {
     var padded = new ReferenceEntryModel(new SourceAddress("word/document.xml", List.of(0, 3), 0, 9),
         "04", "[04] 文献四[M].", "M", false);
 
-    var results = new ReferenceRuleChecker().check(List.of(first, skipped, padded));
+    var results = cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(List.of(first, skipped, padded));
 
     assertTrue(results.stream().anyMatch(result -> result.actual().equals("3")
         && result.expected().equals("2")

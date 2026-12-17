@@ -19,9 +19,8 @@ class RuleExecutionEvidenceTest {
         "HeaderRuleModule", "RequiredSectionRuleChecker", "AbstractRuleChecker",
         "ContentsRuleChecker", "EndMatterRuleChecker", "BodyFormatRuleChecker",
         "CoverRuleChecker", "EquationRuleModule", "ImageRuleChecker",
-        "ReferenceRuleChecker", "ReferenceFormatRuleChecker", "CitationRuleModule",
-        "AppendixRuleModule", "HeadingDocumentRuleModule", "TableRuleModule",
-        "ReferenceCollectionRuleModule"), registered);
+        "ReferenceAuditRuleModule", "CitationRuleModule",
+        "AppendixRuleModule", "HeadingDocumentRuleModule", "TableRuleModule"), registered);
     for (var entry : RuleCatalog.entries()) {
       var owners = RuleCatalog.ownerModuleIds(entry.ruleId());
       assertFalse(owners.isEmpty(), entry.ruleId());
@@ -35,7 +34,7 @@ class RuleExecutionEvidenceTest {
     assertEquals(64, evidence.catalogSha256().length());
     assertEquals("82c3e83def51c8761e496ad190b7660786d649e9424910ba5b34b6ec08d14f0a",
         evidence.catalogSha256());
-    assertEquals("f4a724a7eb4757d7f65caf4eb3f968543245c739231d99cb6e6bdcece62d8ffe",
+    assertEquals("2569fc45741e5eb32241ad6ba3e37562a2b3dd57effeebe6bd27637e2f1e61c9",
         evidence.ownerPairsSha256());
     assertEquals(registered, evidence.completedModuleIds());
   }

@@ -12,14 +12,14 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ReferenceCollectionRuleModuleTest {
-  private final ReferenceCollectionRuleModule module = new ReferenceCollectionRuleModule();
+  private final ReferenceAuditRuleModule module = new ReferenceAuditRuleModule();
 
   @Test
   void reportsLowReferenceCountAtTheFirstReference() {
     var first = reference("1", "J", 1);
     var document = document(List.of(first, reference("2", "M", 2)), List.of());
 
-    var findings = module.check(document, RuleSet.schoolV1());
+    var findings = collectionFindings(document);
 
     var countFinding = findings.stream().filter(finding -> "REF-05".equals(finding.ruleId()))
         .findFirst().orElseThrow();
@@ -33,7 +33,7 @@ class ReferenceCollectionRuleModuleTest {
     var paragraph = new ParagraphModel(List.of(new RunModel("正文", null, null, null,
         24, false, source)), null, null, null, null, null, source, null);
 
-    var findings = module.check(document(List.of(), List.of(paragraph)), RuleSet.schoolV1());
+    var findings = collectionFindings(document(List.of(), List.of(paragraph)));
 
     assertEquals(1, findings.size());
     assertEquals("REF-05", findings.get(0).ruleId());
@@ -45,7 +45,7 @@ class ReferenceCollectionRuleModuleTest {
     var duplicate = reference("1", null, 2);
     var document = document(List.of(reference("1", "J", 1), duplicate), List.of());
 
-    var findings = module.check(document, RuleSet.schoolV1());
+    var findings = collectionFindings(document);
 
     assertEquals(List.of("REF-05", "REF-03", "REF-02"),
         findings.stream().map(CheckResult::ruleId).toList());
@@ -58,10 +58,15 @@ class ReferenceCollectionRuleModuleTest {
     var references = java.util.stream.IntStream.rangeClosed(1, 10)
         .mapToObj(index -> reference(String.valueOf(index), "J", index)).toList();
 
-    var findings = module.check(document(references, List.of()), RuleSet.schoolV1());
+    var findings = collectionFindings(document(references, List.of()));
 
     assertFalse(findings.stream().anyMatch(finding -> "REF-05".equals(finding.ruleId())));
     assertEquals(List.of(), findings);
+  }
+
+  private List<CheckResult> collectionFindings(ParsedDocument document) {
+    return module.check(document, RuleSet.schoolV1()).stream()
+        .filter(result -> List.of("REF-02", "REF-03", "REF-05").contains(result.ruleId())).toList();
   }
 
   private static ParsedDocument document(List<ReferenceEntryModel> references, List<ParagraphModel> paragraphs) {

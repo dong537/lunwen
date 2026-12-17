@@ -176,6 +176,49 @@ class ParagraphFormatCheckerTest {
   }
 
   @Test
+  void checksStandaloneFullWidthChineseParenthesesWithTheEastAsianFont() {
+    for (String punctuation : List.of("（", "）")) {
+      var wrong = new RunModel(punctuation, "Times New Roman", "Arial", null, 24, false,
+          SOURCE);
+
+      CheckResult result = checker.checkFont(wrong, rules, "BODY-FONT");
+
+      assertEquals(Judgement.FAIL, result.judgement(), punctuation);
+      assertEquals("FONT_MISMATCH", result.reasonCode(), punctuation);
+    }
+  }
+
+  @Test
+  void acceptsSimSunAliasesForStandaloneFullWidthChineseParentheses() {
+    for (String font : List.of("SimSun", "NSimSun")) {
+      var run = new RunModel("（", "Times New Roman", font, null, 24, false, SOURCE);
+
+      assertEquals(Judgement.PASS, checker.checkFont(run, rules, "BODY-FONT").judgement(), font);
+    }
+  }
+
+  @Test
+  void doesNotRequireEastAsianFontForAsciiParentheses() {
+    var run = new RunModel("(", "Times New Roman", "Arial", null, 24, false, SOURCE);
+
+    assertEquals(Judgement.PASS, checker.checkFont(run, rules, "BODY-FONT").judgement());
+  }
+
+  @Test
+  void checksStandaloneAsciiParenthesesAgainstTheLatinFontSlot() {
+    var wrong = new RunModel("(", "Arial", "宋体", null, 24, false, SOURCE);
+    var missing = new RunModel(")", null, "宋体", null, 24, false, SOURCE);
+
+    CheckResult mismatch = checker.checkFont(wrong, rules, "BODY-FONT");
+    CheckResult unknown = checker.checkFont(missing, rules, "BODY-FONT");
+
+    assertEquals(Judgement.FAIL, mismatch.judgement());
+    assertEquals("FONT_MISMATCH", mismatch.reasonCode());
+    assertEquals(Judgement.REVIEW, unknown.judgement());
+    assertEquals("FONT_UNKNOWN", unknown.reasonCode());
+  }
+
+  @Test
   void reportsMissingAndWrongSizeEvidence() {
     var missing = new RunModel("\u4e2d\u6587", "Times New Roman", "\u5b8b\u4f53", null, null, false, SOURCE);
     var wrong = new RunModel("\u4e2d\u6587", "Times New Roman", "\u5b8b\u4f53", null, 22, false, SOURCE);

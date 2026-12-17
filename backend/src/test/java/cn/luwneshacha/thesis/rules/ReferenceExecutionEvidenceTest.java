@@ -18,13 +18,13 @@ class ReferenceExecutionEvidenceTest {
     var complete = reference("1", "M", 1);
     var unknownCategory = reference("2", null, 2);
     var document = document(List.of(), List.of(complete, unknownCategory));
-    var evaluation = new ReferenceRuleChecker().evaluate(document, RuleSet.schoolV1());
+    var evaluation = new ReferenceAuditRuleModule().evaluate(document, RuleSet.schoolV1());
 
-    assertEquals(new RuleRun("REF-07", "ReferenceRuleChecker", 2, 2, 0, null),
+    assertEquals(new RuleRun("REF-07", "ReferenceAuditRuleModule", 2, 2, 0, null),
         run(evaluation, "REF-07"));
-    assertEquals(new RuleRun("REF-04", "ReferenceRuleChecker", 2, 1, 1, null),
+    assertEquals(new RuleRun("REF-04", "ReferenceAuditRuleModule", 2, 1, 1, null),
         run(evaluation, "REF-04"));
-    assertEquals(new ReferenceRuleChecker().check(document, RuleSet.schoolV1()), evaluation.results());
+    assertEquals(new ReferenceAuditRuleModule().check(document, RuleSet.schoolV1()), evaluation.results());
   }
 
   @Test
@@ -32,11 +32,11 @@ class ReferenceExecutionEvidenceTest {
     var reference = new ReferenceEntryModel(source(1), "1",
         "Author. Title[J]. Journal, 2024, 1(1): 1-2.", "J", false);
     var document = document(List.of(), List.of(reference));
-    var checker = new ReferenceRuleChecker();
+    var checker = new ReferenceAuditRuleModule();
 
     var evaluation = checker.evaluate(document, RuleSet.schoolV1());
 
-    assertEquals(new RuleRun("REF-07", "ReferenceRuleChecker", 1, 0, 1, null),
+    assertEquals(new RuleRun("REF-07", "ReferenceAuditRuleModule", 1, 0, 1, null),
         run(evaluation, "REF-07"));
     assertEquals(checker.check(document, RuleSet.schoolV1()), evaluation.results());
     assertFalse(evaluation.results().stream()
@@ -47,10 +47,10 @@ class ReferenceExecutionEvidenceTest {
   void uncheckableSpacingDoesNotSuppressAReferenceNumberSequenceFinding() {
     var reference = new ReferenceEntryModel(source(1), "2",
         "Author. Title[J]. Journal, 2024, 1(1): 1-2.", "J", false);
-    var evaluation = new ReferenceRuleChecker().evaluate(
+    var evaluation = new ReferenceAuditRuleModule().evaluate(
         document(List.of(), List.of(reference)), RuleSet.schoolV1());
 
-    assertEquals(new RuleRun("REF-07", "ReferenceRuleChecker", 1, 0, 1, null),
+    assertEquals(new RuleRun("REF-07", "ReferenceAuditRuleModule", 1, 0, 1, null),
         run(evaluation, "REF-07"));
     assertTrue(evaluation.results().stream().anyMatch(result ->
         "REF-07".equals(result.ruleId())
@@ -60,26 +60,28 @@ class ReferenceExecutionEvidenceTest {
   @Test
   void referenceFormattingCannotPassWhenEntryHasNoMatchingParagraph() {
     var document = document(List.of(), List.of(reference("1", "J", 1)));
-    var evaluation = new ReferenceFormatRuleChecker(new ParagraphFormatChecker())
+    var evaluation = new ReferenceAuditRuleModule()
         .evaluate(document, RuleSet.schoolV1());
 
     for (String id : List.of("REF-FONT", "REF-SIZE", "REF-LINE")) {
-      assertEquals(new RuleRun(id, "ReferenceFormatRuleChecker", 1, 0, 1, null),
+      assertEquals(new RuleRun(id, "ReferenceAuditRuleModule", 1, 0, 1, null),
           run(evaluation, id));
     }
-    assertTrue(evaluation.results().isEmpty());
+    assertEquals(3, evaluation.results().stream()
+        .filter(result -> List.of("REF-FONT", "REF-SIZE", "REF-LINE").contains(result.ruleId())
+            && result.judgement() == Judgement.REVIEW).count());
   }
 
   @Test
   void collectionEvidenceSeparatesCountCategoryAndUnresolvedNumber() {
     var document = document(List.of(), List.of(reference("1", "J", 1), reference(null, null, 2)));
-    var evaluation = new ReferenceCollectionRuleModule().evaluate(document, RuleSet.schoolV1());
+    var evaluation = new ReferenceAuditRuleModule().evaluate(document, RuleSet.schoolV1());
 
-    assertEquals(new RuleRun("REF-05", "ReferenceCollectionRuleModule", 1, 1, 0, null),
+    assertEquals(new RuleRun("REF-05", "ReferenceAuditRuleModule", 1, 1, 0, null),
         run(evaluation, "REF-05"));
-    assertEquals(new RuleRun("REF-02", "ReferenceCollectionRuleModule", 2, 2, 0, null),
+    assertEquals(new RuleRun("REF-02", "ReferenceAuditRuleModule", 2, 2, 0, null),
         run(evaluation, "REF-02"));
-    assertEquals(new RuleRun("REF-03", "ReferenceCollectionRuleModule", 2, 1, 1, null),
+    assertEquals(new RuleRun("REF-03", "ReferenceAuditRuleModule", 2, 1, 1, null),
         run(evaluation, "REF-03"));
   }
 

@@ -7,7 +7,7 @@ import type { HandbookInspection, HandbookResult } from './contracts'
 
 const result: HandbookResult = {
   schemaVersion: '1.0',
-  rulesetVersion: 'handbook-2026-12-v1',
+  rulesetVersion: 'handbook-2026-12-v3',
   overall: 'HAS_ISSUES',
   problemCount: 1,
   reviewCount: 1,
@@ -78,7 +78,7 @@ function setup(element: React.ReactNode) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
-it('只显示整体错误数量，不呈现材料、REVIEW 数量或逐项明细', () => {
+it('当前 v3 结果只显示整体错误数量，不呈现材料、REVIEW 数量或逐项明细', () => {
   setup(<HandbookResults result={result} />)
   expect(screen.getByRole('heading', { name: '发现 1 个错误' })).toBeInTheDocument()
   expect(screen.queryByRole('article')).not.toBeInTheDocument()

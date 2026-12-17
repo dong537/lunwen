@@ -1,6 +1,6 @@
 package cn.luwneshacha.thesis.rules;
 
-import cn.luwneshacha.thesis.document.ParagraphModel;
+import cn.luwneshacha.thesis.document.ParagraphFormatting;
 import cn.luwneshacha.thesis.document.RunModel;
 import java.util.Objects;
 
@@ -34,8 +34,10 @@ public final class ParagraphFormatChecker {
     Objects.requireNonNull(expectedEastAsiaFont, "expectedEastAsiaFont");
     Objects.requireNonNull(expectedLatinFont, "expectedLatinFont");
     boolean hasHan = codePoints(run).anyMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN);
-    boolean hasLatin = codePoints(run).anyMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.LATIN
-        || (c >= '0' && c <= '9'));
+    boolean hasEastAsianPunctuation = codePoints(run).anyMatch(ParagraphFormatChecker::isEastAsianPunctuation);
+    boolean hasEastAsia = hasHan || hasEastAsianPunctuation;
+    boolean hasAsciiFont = codePoints(run).anyMatch(c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.LATIN
+        || (c >= '0' && c <= '9') || isAsciiPunctuation(c));
     boolean hasComplex = codePoints(run).mapToObj(Character.UnicodeScript::of)
         .anyMatch(script -> script == Character.UnicodeScript.ARABIC || script == Character.UnicodeScript.HEBREW);
     boolean hasHighAnsi = codePoints(run).anyMatch(c -> c > 0x7f
@@ -43,19 +45,23 @@ public final class ParagraphFormatChecker {
             || Character.UnicodeScript.of(c) == Character.UnicodeScript.GREEK
             || Character.UnicodeScript.of(c) == Character.UnicodeScript.CYRILLIC));
 
-    if ((hasHan && run.eastAsiaFont() == null) || (hasLatin && run.asciiFont() == null)
-        || (hasComplex && run.complexFont() == null)) {
-      return result(ruleId, expectedEastAsiaFont + "/" + expectedLatinFont, "unknown",
-          "FONT_UNKNOWN", Judgement.REVIEW, run.source());
-    }
-    if ((hasHan && !matchesChineseFont(expectedEastAsiaFont, run.eastAsiaFont()))
-        || (hasLatin && !expectedLatinFont.equals(run.asciiFont()))
-        || (hasComplex && !expectedLatinFont.equals(run.complexFont()))
-        || (hasHighAnsi && (run.highAnsiFont() == null || !expectedLatinFont.equals(run.highAnsiFont())))) {
+    // A missing font slot must not hide a mismatch already established in another
+    // script used by the same run. Unknown evidence only requires review when no
+    // known font contradicts the contract.
+    if ((hasEastAsia && run.eastAsiaFont() != null
+            && !matchesChineseFont(expectedEastAsiaFont, run.eastAsiaFont()))
+        || (hasAsciiFont && run.asciiFont() != null && !expectedLatinFont.equals(run.asciiFont()))
+        || (hasComplex && run.complexFont() != null && !expectedLatinFont.equals(run.complexFont()))
+        || (hasHighAnsi && run.highAnsiFont() != null && !expectedLatinFont.equals(run.highAnsiFont()))) {
       return result(ruleId, expectedEastAsiaFont + "/" + expectedLatinFont,
           "eastAsia=" + run.eastAsiaFont() + ", ascii=" + run.asciiFont()
               + ", hAnsi=" + run.highAnsiFont() + ", cs=" + run.complexFont(),
           "FONT_MISMATCH", Judgement.FAIL, run.source());
+    }
+    if ((hasEastAsia && run.eastAsiaFont() == null) || (hasAsciiFont && run.asciiFont() == null)
+        || (hasComplex && run.complexFont() == null) || (hasHighAnsi && run.highAnsiFont() == null)) {
+      return result(ruleId, expectedEastAsiaFont + "/" + expectedLatinFont, "unknown",
+          "FONT_UNKNOWN", Judgement.REVIEW, run.source());
     }
     return result(ruleId, expectedEastAsiaFont + "/" + expectedLatinFont,
         run.eastAsiaFont() + "/" + run.asciiFont(), "", Judgement.PASS, run.source());
@@ -115,7 +121,7 @@ public final class ParagraphFormatChecker {
         matches ? Judgement.PASS : Judgement.FAIL, run.source());
   }
 
-  public CheckResult checkIndent(ParagraphModel paragraph, RuleSet rules, String ruleId) {
+  public CheckResult checkIndent(ParagraphFormatting paragraph, RuleSet rules, String ruleId) {
     Objects.requireNonNull(paragraph, "paragraph");
     Objects.requireNonNull(rules, "rules");
     int leadingTextWhitespace = leadingTextWhitespaceCount(paragraph);
@@ -164,7 +170,7 @@ public final class ParagraphFormatChecker {
    * Keeping this entry point in the shared formatter prevents semantic modules
    * from reimplementing conflict/unknown handling with weaker checks.
    */
-  public CheckResult checkHeadingIndent(ParagraphModel paragraph, RuleSet rules, String ruleId) {
+  public CheckResult checkHeadingIndent(ParagraphFormatting paragraph, RuleSet rules, String ruleId) {
     return checkIndent(paragraph, rules, ruleId);
   }
 
@@ -173,7 +179,7 @@ public final class ParagraphFormatChecker {
    * text.  The expected XML values are supplied by the owning module so a
    * directory entry can use the exact toc1/toc2/toc3 style evidence.
    */
-  public CheckResult checkExactFirstLineIndent(ParagraphModel paragraph, Integer expectedChars,
+  public CheckResult checkExactFirstLineIndent(ParagraphFormatting paragraph, Integer expectedChars,
       Integer expectedTwips, String ruleId) {
     Objects.requireNonNull(paragraph, "paragraph");
     if (paragraph.leftEvidenceInvalid()) {
@@ -241,7 +247,7 @@ public final class ParagraphFormatChecker {
     return value != null && value != 0;
   }
 
-  public CheckResult checkLineSpacing(String ruleId, ParagraphModel paragraph) {
+  public CheckResult checkLineSpacing(String ruleId, ParagraphFormatting paragraph) {
     Objects.requireNonNull(paragraph, "paragraph");
     if (paragraph.lineSpacingEvidenceInvalid()) {
       return result(ruleId, "360 / auto", "显式行距数值超出支持范围或无法解析",
@@ -261,6 +267,26 @@ public final class ParagraphFormatChecker {
     return (run.text() == null ? "" : run.text()).codePoints();
   }
 
+  static boolean isEastAsianPunctuation(int codePoint) {
+    if (!isPunctuation(codePoint) || (codePoint >= 0xFF61 && codePoint <= 0xFF65)) return false;
+    Character.UnicodeBlock block = Character.UnicodeBlock.of(codePoint);
+    return block == Character.UnicodeBlock.CJK_SYMBOLS_AND_PUNCTUATION
+        || block == Character.UnicodeBlock.HALFWIDTH_AND_FULLWIDTH_FORMS
+        || codePoint == 0x00B7 || (codePoint >= 0x2014 && codePoint <= 0x2026);
+  }
+
+  private static boolean isPunctuation(int codePoint) {
+    int type = Character.getType(codePoint);
+    return type == Character.CONNECTOR_PUNCTUATION
+        || type == Character.DASH_PUNCTUATION || type == Character.START_PUNCTUATION
+        || type == Character.END_PUNCTUATION || type == Character.INITIAL_QUOTE_PUNCTUATION
+        || type == Character.FINAL_QUOTE_PUNCTUATION || type == Character.OTHER_PUNCTUATION;
+  }
+
+  private static boolean isAsciiPunctuation(int codePoint) {
+    return codePoint >= 0x21 && codePoint <= 0x7E && isPunctuation(codePoint);
+  }
+
   static boolean matchesChineseFont(String expected, String actual) {
     if (expected == null || actual == null) return false;
     if (expected.equals(actual)) return true;
@@ -272,7 +298,7 @@ public final class ParagraphFormatChecker {
     };
   }
 
-  private int leadingTextWhitespaceCount(ParagraphModel paragraph) {
+  private int leadingTextWhitespaceCount(ParagraphFormatting paragraph) {
     int count = 0;
     for (RunModel run : paragraph.runs()) {
       String text = run.text() == null ? "" : run.text();
@@ -289,7 +315,7 @@ public final class ParagraphFormatChecker {
     return count;
   }
 
-  private int expectedIndentTwips(ParagraphModel paragraph, RuleSet rules) {
+  private int expectedIndentTwips(ParagraphFormatting paragraph, RuleSet rules) {
     Integer bodyFontSizeHalfPoints = paragraph.runs().stream()
         .filter(run -> run.text() != null && !run.text().isBlank())
         .filter(run -> !isRaisedOrLowered(run.verticalAlignment()))
@@ -309,13 +335,13 @@ public final class ParagraphFormatChecker {
         || "subscript".equalsIgnoreCase(verticalAlignment);
   }
 
-  private String indentActual(ParagraphModel paragraph, String firstLine) {
+  private String indentActual(ParagraphFormatting paragraph, String firstLine) {
     String left = paragraph.leftIndentChars() != null ? "left=" + paragraph.leftIndentChars() + " chars"
         : paragraph.leftIndentTwips() != null ? "left=" + paragraph.leftIndentTwips() + " twips" : null;
     return left == null ? firstLine : firstLine + " (" + left + ")";
   }
 
-  private String missingFirstLineActual(ParagraphModel paragraph) {
+  private String missingFirstLineActual(ParagraphFormatting paragraph) {
     if (paragraph.leftIndentTwips() != null && paragraph.leftIndentTwips() != 0)
       return "0；整体左缩进 " + paragraph.leftIndentTwips() + " twips";
     if (paragraph.leftIndentChars() != null && paragraph.leftIndentChars() != 0)

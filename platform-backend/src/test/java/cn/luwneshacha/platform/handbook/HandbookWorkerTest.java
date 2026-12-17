@@ -76,6 +76,7 @@ class HandbookWorkerTest {
       uploaded.put(call.getArgument(0), ((InputStream) call.getArgument(1)).readAllBytes());
       return null;
     }).when(storage).put(anyString(), any(InputStream.class), anyLong(), anyString());
+    when(tasks.succeed(eq(claim), eq(result), any(HandbookMarkedArtifact.class), any())).thenReturn(true);
 
     worker(tasks, repository, storage, inspector).process(claim);
 
@@ -90,6 +91,17 @@ class HandbookWorkerTest {
     assertTrue(parts.containsKey("word/comments.xml"));
     assertTrue(new String(parts.get("word/comments.xml"), StandardCharsets.UTF_8).contains("缺少手册题目"));
     assertFalse(parts.containsKey("word/" + "not-a-comment.xml"));
+    var artifact = org.mockito.ArgumentCaptor.forClass(HandbookMarkedArtifact.class);
+    var order = inOrder(storage, tasks);
+    order.verify(storage).put(eq(key), any(InputStream.class), eq((long) marked.length), anyString());
+    order.verify(tasks).succeed(eq(claim), eq(result), artifact.capture(), any());
+    assertEquals(claim.attempt(), artifact.getValue().attempt());
+    assertEquals(marked.length, artifact.getValue().size());
+    assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(marked)),
+        artifact.getValue().sha256());
+    verify(storage, never()).deletePrefix(anyString());
+    verify(tasks, never()).fail(any(), anyBoolean(), anyString(), anyString(), any());
+    assertDirectoryEmpty(temp);
   }
 
   @Test
@@ -428,7 +440,8 @@ class HandbookWorkerTest {
         HandbookResult.Recognition.FOUND, HandbookResult.Coverage.CHECKED, 0,
         List.of(new HandbookResult.Issue("HB-PROPOSAL-01", "论文题目", HandbookResult.RuleStatus.PASS,
             "已填写", "开题报告 / 论文题目")));
-    return new HandbookResult("1.0", "handbook-2026-12-v1", HandbookResult.Overall.NO_ISSUES_IN_CHECKED_SCOPE,
+    return new HandbookResult(HandbookResult.SCHEMA_VERSION, HandbookResult.CURRENT_RULESET_VERSION,
+        HandbookResult.Overall.NO_ISSUES_IN_CHECKED_SCOPE,
         0, 0, List.of(task, proposal));
   }
 
@@ -441,7 +454,8 @@ class HandbookWorkerTest {
         HandbookResult.Recognition.FOUND, HandbookResult.Coverage.CHECKED, 0,
         List.of(new HandbookResult.Issue("HB-PROPOSAL-01", "论文题目", HandbookResult.RuleStatus.PASS,
             "已填写", "开题报告 / 论文题目")));
-    return new HandbookResult("1.0", "handbook-2026-12-v1", HandbookResult.Overall.HAS_ISSUES,
+    return new HandbookResult(HandbookResult.SCHEMA_VERSION, HandbookResult.CURRENT_RULESET_VERSION,
+        HandbookResult.Overall.HAS_ISSUES,
         1, 0, List.of(task, proposal));
   }
 

@@ -1,6 +1,13 @@
 import type { HandbookMaterial, HandbookResult } from './contracts'
 
 const materialTypes = ['TASK_ASSIGNMENT', 'PROPOSAL'] as const
+const supportedRulesetVersions = [
+  'handbook-2026-12-v1',
+  'handbook-2026-12-v2',
+  'handbook-2026-12-v3',
+  'handbook-2026-12-v4',
+  'handbook-2026-12-v5',
+]
 export const materialNames = { TASK_ASSIGNMENT: '任务书', PROPOSAL: '开题报告' }
 
 export function needsPolling(status: string): boolean {
@@ -26,7 +33,7 @@ export function checkedMaterials(result: HandbookResult | null): HandbookMateria
   if (
     !result ||
     result.schemaVersion !== '1.0' ||
-    result.rulesetVersion !== 'handbook-2026-12-v1' ||
+    !supportedRulesetVersions.includes(result.rulesetVersion) ||
     !Array.isArray(result.materials) ||
     result.materials.length !== 2
   )

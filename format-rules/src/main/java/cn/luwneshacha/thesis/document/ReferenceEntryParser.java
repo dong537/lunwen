@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public final class ReferenceParser {
+public final class ReferenceEntryParser {
   private static final Pattern HEADING = Pattern.compile("^(?:参\\s*考\\s*文\\s*献|references)\\s*$", Pattern.CASE_INSENSITIVE);
   private static final Pattern END_HEADING = Pattern.compile(
       "^(?:致[\\s\\p{Zs}]*谢|Acknowledg(?:e)?ments?|附[\\s\\p{Zs}]*录(?:[\\s\\p{Zs}]*[A-Z](?:[\\s\\p{Zs}]+\\S.*|\\p{IsHan}.*)?|[\\s\\p{Zs}]+\\S.*)?|Appendix(?:[\\s\\p{Zs}]+[A-Z])?(?:[\\s\\p{Zs}]+\\S.*)?)[\\s\\p{Zs}]*$",
@@ -45,17 +45,29 @@ public final class ReferenceParser {
   private static final Pattern PAPER_PAGES = Pattern.compile("[\\s\\p{Zs}]*" + PAGES.pattern());
   private static final Pattern URL = Pattern.compile("(?i)\\b(?:https?://|www\\.)\\S+");
 
-  public List<ReferenceEntryModel> parse(List<ParagraphModel> paragraphs) {
-    var result = new ArrayList<ReferenceEntryModel>();
+  public ReferenceParseResult parseDocument(List<ReferenceTextEvidence> paragraphs) {
+    var selected = new ArrayList<ReferenceTextEvidence>();
     boolean inReferences = false;
-    for (ParagraphModel paragraph : paragraphs) {
-      String rawText = paragraph.runs().stream().map(RunModel::text).reduce("", String::concat);
+    for (ReferenceTextEvidence paragraph : paragraphs) {
+      String rawText = paragraph.text();
       String text = rawText.trim();
       if (isReferenceHeading(text)) { inReferences = true; continue; }
       if (inReferences && END_HEADING.matcher(removeInvisibleFormatting(text)).matches()) {
         inReferences = false; continue;
       }
-      if (!inReferences || isFormattingBlank(text)) continue;
+      if (inReferences && !isFormattingBlank(text)) selected.add(paragraph);
+    }
+    return parseEntries(selected);
+  }
+
+  /** Parses only paragraphs already selected as bibliography content by the caller. */
+  public ReferenceParseResult parseEntries(List<ReferenceTextEvidence> paragraphs) {
+    var result = new ArrayList<ReferenceEntryModel>();
+    var unparsed = new ArrayList<UnparsedReference>();
+    for (ReferenceTextEvidence paragraph : paragraphs) {
+      String rawText = paragraph.text();
+      String text = rawText.trim();
+      if (isFormattingBlank(text)) continue;
       var entryStarts = new ArrayList<Integer>();
       entryStarts.add(0);
       Matcher entryBreak = ENTRY_BREAK.matcher(rawText);
@@ -64,41 +76,51 @@ public final class ReferenceParser {
         int start = entryStarts.get(i);
         int end = i + 1 < entryStarts.size() ? entryStarts.get(i + 1) : rawText.length();
         String entryRawText = rawText.substring(start, end);
-        parseEntry(result, paragraph, entryRawText, start);
+        if (!parseEntry(result, paragraph, entryRawText, start)) {
+          String entryText = entryRawText.trim();
+          if (!isFormattingBlank(entryText))
+            unparsed.add(new UnparsedReference(entryText,
+                trimmedTextSource(paragraph.source(), entryRawText, entryText, start),
+                "REFERENCE_ENTRY_UNRECOGNIZED"));
+        }
       }
     }
-    return List.copyOf(result);
+    return new ReferenceParseResult(result, unparsed);
   }
 
-  private static void parseEntry(List<ReferenceEntryModel> result, ParagraphModel paragraph,
+  private static boolean parseEntry(List<ReferenceEntryModel> result, ReferenceTextEvidence paragraph,
       String rawText, int entryStart) {
     String text = rawText.trim();
-    if (isFormattingBlank(text)) return;
+    if (isFormattingBlank(text)) return true;
     Matcher number = NUMBER.matcher(text);
     String numberValue = null;
     int numberEnd = 0;
     boolean numbered = number.find();
+    boolean generatedNumber = false;
     if (numbered) {
       numberValue = number.group(1);
       numberEnd = number.end();
     } else {
       numberValue = entryStart == 0 ? automaticNumber(paragraph) : null;
       numbered = numberValue != null;
+      generatedNumber = numbered;
     }
     // Some Word documents contain a real bibliography but omit the required
     // numeric labels. Count those entries so REF-05 reports the true count;
     // the missing label is reported separately by REF-07.
-    if (!numbered && !isUnnumberedBibliographyEntry(text)) return;
+    if (!numbered && !isUnnumberedBibliographyEntry(text)) return false;
     Matcher category = uniqueCategoryAfterContent(text, numberEnd, CATEGORY);
     boolean hasCategory = category.find();
     var fields = extractFields(text, numberEnd, category, hasCategory);
     SourceAddress textSource = trimmedTextSource(paragraph.source(), rawText, text, entryStart);
     result.add(new ReferenceEntryModel(textSource, numbered ? numberValue : null, text,
-        hasCategory ? normalizedCategory(category) : null, !hasCategory,
+        hasCategory ? normalizedCategory(category) : null, !hasCategory || paragraph.uncertain(),
         fields.author(), fields.title(), fields.source(), fields.year(), fields.pages(),
         fields.accessDate(), fields.url(), paragraph.numberingSeparatorSpaces(),
         paragraph.numberingFormatTrailingSpaces(),
-        entryStart == 0 && paragraph.automaticNumberingActive() && numbered));
+        entryStart == 0 && paragraph.automaticNumbering() && generatedNumber,
+        paragraph.numberingSuffix(), paragraph.uncertain()));
+    return true;
   }
 
   private static SourceAddress trimmedTextSource(SourceAddress paragraphSource, String rawText,
@@ -118,8 +140,8 @@ public final class ReferenceParser {
    * normalized; chapter labels or unresolved numbering are deliberately left
    * unresolved and remain subject to the missing-number rule.
    */
-  private static String automaticNumber(ParagraphModel paragraph) {
-    if (!paragraph.automaticNumberingActive() || paragraph.numberingLabel() == null) return null;
+  private static String automaticNumber(ReferenceTextEvidence paragraph) {
+    if (!paragraph.automaticNumbering() || paragraph.numberingLabel() == null) return null;
     Matcher label = Pattern.compile("^\\s*(?:\\[)?([1-9][0-9]*)(?:\\])?[.、．)]?\\s*$")
         .matcher(paragraph.numberingLabel());
     return label.matches() ? label.group(1) : null;

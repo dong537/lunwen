@@ -18,7 +18,7 @@ const review: HandbookIssue = {
 }
 const result: HandbookResult = {
   schemaVersion: '1.0',
-  rulesetVersion: 'handbook-2026-12-v1',
+  rulesetVersion: 'handbook-2026-12-v3',
   overall: 'NO_ISSUES_IN_CHECKED_SCOPE',
   problemCount: 0,
   reviewCount: 0,
@@ -179,12 +179,44 @@ it('拒绝无法安全展示的结果文本，不让损坏响应导致页面崩�
   }
 })
 
-it.each(['handbook-2026-11-v1', 'handbook-2027-01-v1', ' handbook-2026-12-v1 '])(
-  '不支持的规则版本 %s 不得显示成功结论',
-  (rulesetVersion) => {
-    expect(outcomeText({ ...result, rulesetVersion })).toBe('检查结果暂不可用')
-  },
-)
+it.each([
+  'handbook-2026-11-v1',
+  'handbook-2027-01-v1',
+  'handbook-2026-12-v6',
+  ' handbook-2026-12-v1 ',
+])('不支持的规则版本 %s 不得显示成功结论', (rulesetVersion) => {
+  expect(outcomeText({ ...result, rulesetVersion })).toBe('检查结果暂不可用')
+})
+
+it.each([
+  'handbook-2026-12-v1',
+  'handbook-2026-12-v2',
+  'handbook-2026-12-v3',
+  'handbook-2026-12-v4',
+  'handbook-2026-12-v5',
+])('支持读取历史和当前规则版本 %s', (rulesetVersion) => {
+  expect(outcomeText({ ...result, rulesetVersion })).toBe('0 个错误')
+})
+
+it('当前 v5 规则检查完成后可展示材料和具体错误', () => {
+  const current: HandbookResult = {
+    ...result,
+    rulesetVersion: 'handbook-2026-12-v5',
+    overall: 'HAS_ISSUES',
+    problemCount: 1,
+    materials: [
+      {
+        ...result.materials[0],
+        problemCount: 1,
+        issues: [{ ...pass, status: 'FAIL', message: '英文字体应为 Times New Roman' }],
+      },
+      result.materials[1],
+    ],
+  }
+
+  expect(checkedMaterials(current)).toEqual(current.materials)
+  expect(outcomeText(current)).toBe('发现 1 个错误')
+})
 
 it('缺少规则明细或同一材料规则重复时不得显示零问题结论', () => {
   for (const issues of [[], [pass, { ...pass, message: '另一条相同规则' }]]) {

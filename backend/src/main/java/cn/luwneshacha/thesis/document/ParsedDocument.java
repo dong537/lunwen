@@ -19,7 +19,8 @@ public record ParsedDocument(
     List<EquationParser.PossibleObject> possibleEquationObjectSources,
     boolean equationInventoryComplete,
     List<FooterPageEvidence> footerPageEvidence,
-    boolean imageInventoryComplete) {
+    boolean imageInventoryComplete,
+    List<UnparsedReference> unparsedReferences) {
   public ParsedDocument {
     paragraphs = List.copyOf(paragraphs);
     sections = List.copyOf(sections);
@@ -34,6 +35,23 @@ public record ParsedDocument(
     automaticNumbering = List.copyOf(automaticNumbering);
     possibleEquationObjectSources = List.copyOf(possibleEquationObjectSources);
     footerPageEvidence = List.copyOf(footerPageEvidence);
+    unparsedReferences = List.copyOf(unparsedReferences);
+  }
+
+  /** Existing callers do not carry raw reference candidates. */
+  public ParsedDocument(String sourceSha256, List<ParagraphModel> paragraphs,
+      List<SectionModel> sections, List<String> diagnostics, List<TableModel> tables,
+      List<EquationModel> equations, List<ReferenceEntryModel> references,
+      List<ImageModel> images, List<PageNumberModel> pageNumbers,
+      List<HeadingBreakModel> chapterBreaks, List<HeaderModel> headers,
+      List<AutomaticNumberingModel> automaticNumbering, boolean tableInventoryComplete,
+      List<EquationParser.PossibleObject> possibleEquationObjectSources,
+      boolean equationInventoryComplete, List<FooterPageEvidence> footerPageEvidence,
+      boolean imageInventoryComplete) {
+    this(sourceSha256, paragraphs, sections, diagnostics, tables, equations, references,
+        images, pageNumbers, chapterBreaks, headers, automaticNumbering, tableInventoryComplete,
+        possibleEquationObjectSources, equationInventoryComplete, footerPageEvidence,
+        imageInventoryComplete, List.of());
   }
 
   /** Older callers have no audited graphical-object inventory. */

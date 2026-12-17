@@ -258,6 +258,30 @@ class Docx4jDocumentParserTest {
   }
 
   @Test
+  void preservesUnparsedReferenceCandidatesThroughTheThesisAudit() throws Exception {
+    var pkg = WordprocessingMLPackage.createPackage();
+    pkg.getMainDocumentPart().setContents((Document) XmlUtils.unmarshalString(
+        "<w:document " + NS + "><w:body>"
+            + "<w:p><w:r><w:t>第一章 绪论</w:t></w:r></w:p>"
+            + "<w:p><w:r><w:t>参考文献</w:t></w:r></w:p>"
+            + "<w:p><w:r><w:t>这条非空文字不符合可识别文献格式</w:t></w:r></w:p>"
+            + "<w:sectPr/></w:body></w:document>"));
+    Path source = temp.resolve("unparsed-reference-candidate.docx");
+    pkg.save(source.toFile());
+
+    ParsedDocument parsed = new Docx4jDocumentParser().parse(new DocxReader().read(source));
+    var evaluation = new cn.luwneshacha.thesis.rules.RuleEngine().checkWithExecution(parsed,
+        cn.luwneshacha.thesis.rules.RuleSet.schoolV1());
+
+    assertEquals(1, parsed.unparsedReferences().size());
+    assertEquals("这条非空文字不符合可识别文献格式", parsed.unparsedReferences().get(0).text());
+    assertTrue(evaluation.results().stream().anyMatch(result ->
+        "REF-05".equals(result.ruleId())
+            && result.judgement() == cn.luwneshacha.thesis.rules.Judgement.REVIEW
+            && "REFERENCE_COUNT_EVIDENCE_INCOMPLETE".equals(result.reasonCode())));
+  }
+
+  @Test
   void resolvesInheritedRunFormattingAndSectionMargins() throws Exception {
     Path source = fixture();
 
@@ -1347,6 +1371,7 @@ class Docx4jDocumentParserTest {
     assertEquals("第1章", heading.numberingLabel());
     assertEquals(1, heading.numberingSeparatorSpaces());
     assertEquals(0, heading.numberingFormatTrailingSpaces());
+    assertEquals("space", heading.numberingSuffix());
     var results = new cn.luwneshacha.thesis.rules.RuleEngine()
         .check(parsed, cn.luwneshacha.thesis.rules.RuleSet.schoolV1());
     var numbering = results.stream().filter(result -> result.ruleId().equals("NUMBERING-01"))
@@ -1354,6 +1379,30 @@ class Docx4jDocumentParserTest {
     assertEquals(cn.luwneshacha.thesis.rules.Judgement.FAIL, numbering.judgement());
     assertEquals("AUTOMATIC_NUMBERING_FORBIDDEN", numbering.reasonCode());
     assertFalse(results.stream().anyMatch(result -> result.ruleId().equals("HEAD-01-SPACING")));
+  }
+
+  @Test
+  void keepsAutomaticNumberingTabSuffixDistinctFromNoSuffix() throws Exception {
+    var pkg = WordprocessingMLPackage.createPackage();
+    pkg.getMainDocumentPart().setContents((Document) XmlUtils.unmarshalString(
+        "<w:document " + NS + "><w:body><w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/>"
+            + "<w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>参考文献条目</w:t></w:r>"
+            + "</w:p></w:body></w:document>"));
+    var numberingPart = new org.docx4j.openpackaging.parts.WordprocessingML.NumberingDefinitionsPart();
+    numberingPart.setJaxbElement((org.docx4j.wml.Numbering) XmlUtils.unmarshalString(
+        "<w:numbering " + NS + "><w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\">"
+            + "<w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1\"/>"
+            + "<w:suff w:val=\"tab\"/></w:lvl></w:abstractNum><w:num w:numId=\"1\">"
+            + "<w:abstractNumId w:val=\"0\"/></w:num></w:numbering>"));
+    pkg.getMainDocumentPart().addTargetPart(numberingPart);
+    Path file = temp.resolve("automatic-number-tab-suffix.docx");
+    pkg.save(file.toFile());
+
+    ParagraphModel paragraph = new Docx4jDocumentParser().parse(new DocxReader().read(file))
+        .paragraphs().get(0);
+
+    assertEquals(0, paragraph.numberingSeparatorSpaces());
+    assertEquals("tab", paragraph.numberingSuffix());
   }
 
   @Test

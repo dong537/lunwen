@@ -4,6 +4,13 @@ import java.util.*;
 
 public record HandbookResult(String schemaVersion,String rulesetVersion,Overall overall,
     int problemCount,int reviewCount,List<Material> materials) {
+  public static final String SCHEMA_VERSION = "1.0";
+  public static final String LEGACY_RULESET_VERSION = "handbook-2026-12-v1";
+  public static final String OLDER_RULESET_VERSION = "handbook-2026-12-v2";
+  public static final String PREVIOUS_RULESET_VERSION = "handbook-2026-12-v4";
+  public static final String LEGACY_V3_RULESET_VERSION = "handbook-2026-12-v3";
+  public static final String CURRENT_RULESET_VERSION = "handbook-2026-12-v5";
+
   public enum Overall { HAS_ISSUES, NO_ISSUES_IN_CHECKED_SCOPE, INCOMPLETE }
   public enum MaterialType { TASK_ASSIGNMENT, PROPOSAL }
   public enum Recognition { FOUND, NOT_FOUND, AMBIGUOUS }
@@ -36,7 +43,7 @@ public record HandbookResult(String schemaVersion,String rulesetVersion,Overall 
     }
   }
   public HandbookResult {
-    if(!"1.0".equals(schemaVersion) || !"handbook-2026-12-v1".equals(rulesetVersion))
+    if(!SCHEMA_VERSION.equals(schemaVersion) || !isSupportedRulesetVersion(rulesetVersion))
       throw new IllegalArgumentException("不支持的手册结果版本");
     if(overall==null || materials==null || materials.stream().anyMatch(Objects::isNull))
       throw new IllegalArgumentException("手册结果不能为空");
@@ -52,5 +59,13 @@ public record HandbookResult(String schemaVersion,String rulesetVersion,Overall 
   }
   private static void required(String value,String name) {
     if(value==null || value.isBlank()) throw new IllegalArgumentException(name+"不能为空");
+  }
+
+  private static boolean isSupportedRulesetVersion(String rulesetVersion) {
+    return CURRENT_RULESET_VERSION.equals(rulesetVersion)
+        || PREVIOUS_RULESET_VERSION.equals(rulesetVersion)
+        || LEGACY_V3_RULESET_VERSION.equals(rulesetVersion)
+        || OLDER_RULESET_VERSION.equals(rulesetVersion)
+        || LEGACY_RULESET_VERSION.equals(rulesetVersion);
   }
 }

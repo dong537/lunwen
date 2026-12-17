@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cn.luwneshacha.thesis.document.ParagraphModel;
 import cn.luwneshacha.thesis.document.ReferenceEntryModel;
-import cn.luwneshacha.thesis.document.ReferenceParser;
 import cn.luwneshacha.thesis.document.RunModel;
 import cn.luwneshacha.thesis.document.SourceAddress;
 import java.util.List;
@@ -191,11 +190,11 @@ class ReferenceTypeRulesTest {
   }
 
   private static List<ReferenceEntryModel> parse(String text) {
-    return new ReferenceParser().parse(List.of(paragraph("参考文献", 0), paragraph(text, 1)));
+    return cn.luwneshacha.thesis.document.ReferenceTestSupport.parse(List.of(paragraph("参考文献", 0), paragraph(text, 1)));
   }
 
   private static List<CheckResult> fieldFindings(List<ReferenceEntryModel> references) {
-    return new ReferenceRuleChecker().check(references).stream()
+    return cn.luwneshacha.thesis.document.ReferenceTestSupport.checkEntries(references).stream()
         .filter(result -> result.reasonCode().equals("REFERENCE_FIELDS_MISSING")).toList();
   }
 

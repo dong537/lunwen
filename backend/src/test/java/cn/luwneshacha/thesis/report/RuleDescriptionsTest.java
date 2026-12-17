@@ -43,6 +43,21 @@ class RuleDescriptionsTest {
   }
 
   @Test
+  void automaticNumberingDescriptionsDelegateToTheSharedRuleComments() {
+    CheckResult confirmed = result("NUMBERING-01", "AUTOMATIC_NUMBERING_FORBIDDEN",
+        "编号方式", "1", Judgement.FAIL);
+    CheckResult unconfirmed = result("NUMBERING-01", "AUTOMATIC_NUMBERING_UNCONFIRMED",
+        "编号方式", "编号设置不完整", Judgement.REVIEW);
+
+    assertEquals("自动编号", RuleDescriptions.name("NUMBERING-01"));
+    assertEquals("此处使用了自动编号；全文编号（包括标题和参考文献）必须手动输入",
+        RuleDescriptions.reason(confirmed));
+    assertEquals("编号设置不完整，暂无法确认此处是否使用自动编号", RuleDescriptions.reason(unconfirmed));
+    assertTrue(RuleDescriptions.suggestion(confirmed).contains("参考文献写成“[1] 作者…”"));
+    assertTrue(RuleDescriptions.suggestion(unconfirmed).contains("自动序号域"));
+  }
+
+  @Test
   void continuationPositionAdviceExplainsTheFirstBodyLineWithoutCountingTheHeader() {
     CheckResult misplaced = result("TAB-09", "TABLE_CONTINUATION_NOT_FIRST_BODY_LINE",
         "续表编号行位于所在页正文第一行", "第3页正文第2行", Judgement.FAIL);
