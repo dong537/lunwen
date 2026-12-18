@@ -206,7 +206,8 @@ public class UserService {
   @Transactional
   public DeleteResult delete(CurrentUser current, long id) {
     User user = managed(scope.actorForWrite(current), id);
-    boolean referenced = SupervisionScope.isSupervisor(user) ? users.countByTeacherId(id) > 0
+    boolean referenced = SupervisionScope.isSupervisor(user)
+        ? users.countByTeacherId(id) > 0 || submissions.existsByTeacherApprovedBy(id)
         : user.getRole() == Role.STUDENT
             && (submissions.existsByStudentId(id) || handbooks.existsByStudentId(id));
     if (referenced) {

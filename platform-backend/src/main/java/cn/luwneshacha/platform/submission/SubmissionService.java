@@ -235,6 +235,22 @@ public class SubmissionService {
     return page(actor.getId(), page, size);
   }
   public SubmissionView detail(CurrentUser current, long id) { return view(authorized(actor(current), id)); }
+
+  public SubmissionView setTeacherApproval(CurrentUser current, long id, boolean approved) {
+    return transaction.execute(status -> {
+      User teacher = actor(current, true);
+      requireRole(teacher, Role.TEACHER);
+      Submission item = submissions.findByIdForUpdate(id).orElseThrow(SubmissionService::notFound);
+      User student = users.findByIdForUpdate(item.getStudentId()).orElseThrow(SubmissionService::forbidden);
+      if (!SupervisionScope.ownsStudent(teacher, student)) throw forbidden();
+      if (item.getStatus() != SubmissionStatus.SUCCESS)
+        throw new ApiException(HttpStatus.CONFLICT, "AUTO_REVIEW_NOT_COMPLETE", "自动检查完成后才可审核通过");
+      if (approved) item.approveBy(teacher.getId(), Instant.now());
+      else item.revokeTeacherApproval();
+      submissions.saveAndFlush(item);
+      return view(item);
+    });
+  }
   public DownloadPlan prepareDownload(CurrentUser current,long id,String kind) {
     User actor=actor(current);
     Submission item = authorized(actor, id);

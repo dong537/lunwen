@@ -435,6 +435,26 @@ class AccountSecurityIntegrationTest {
         .andExpect(status().isForbidden());
   }
 
+  @Test void deleteTeacherWithExistingApprovalDeactivatesAndPreservesTheApprovalReference() throws Exception {
+    User approvingTeacher = users.save(new User("approving_teacher", passwords.encode("Password1"), Role.TEACHER,
+        "审批教师", null, null, College.INFORMATION_ENGINEERING.name(), false));
+    student.updateProfile(student.getName(), student.getMajor(), approvingTeacher.getId());
+    users.saveAndFlush(student);
+    database.update("insert into submission(student_id,original_filename,file_size,status,storage_dir,created_at,updated_at,teacher_approved_at,teacher_approved_by) values (?, 'approved.docx', 1, 'SUCCESS', ?, now(), now(), now(), ?)",
+        student.getId(), "teacher-approval-delete-" + student.getId(), approvingTeacher.getId());
+    student.updateProfile(student.getName(), student.getMajor(), null);
+    users.saveAndFlush(student);
+    var session = login("admin", "AdminPassword1"); var csrf = csrf(session);
+
+    mvc.perform(delete("/api/admin/users/" + approvingTeacher.getId()).session(session).header(csrf.header(), csrf.token()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.outcome").value("DEACTIVATED"));
+
+    assertFalse(users.findById(approvingTeacher.getId()).orElseThrow().isActive());
+    assertEquals(approvingTeacher.getId(), database.queryForObject(
+        "select teacher_approved_by from submission where storage_dir=?", Long.class,
+        "teacher-approval-delete-" + student.getId()));
+  }
+
   @Test void deleteStudentWithOnlyHandbookHistoryDeactivatesAndPreservesHistory() throws Exception {
     var inspection = handbooks.saveAndFlush(new HandbookInspection(java.util.UUID.randomUUID(), student.getId(),
         "handbook.docx", 1, "a".repeat(64), java.time.Instant.now()));

@@ -16,6 +16,8 @@ public class Submission {
   @Column(nullable = false, unique = true, length = 255) private String storageDir;
   @Column(nullable = false) private int problemCount;
   @Column(nullable = false) private boolean reportAvailable;
+  @Column(name = "teacher_approved_at") private Instant teacherApprovedAt;
+  @Column(name = "teacher_approved_by") private Long teacherApprovedBy;
   @Enumerated(EnumType.STRING) @Column(name = "rule_index_status", nullable = false, length = 16)
   private RuleIndexStatus ruleIndexStatus = RuleIndexStatus.PENDING;
   @Column(name = "rule_index_attempts", nullable = false) private int ruleIndexAttempts;
@@ -44,6 +46,8 @@ public class Submission {
   public String getStorageDir() { return storageDir; }
   public int getProblemCount() { return problemCount; }
   public boolean isReportAvailable() { return reportAvailable; }
+  public Instant getTeacherApprovedAt() { return teacherApprovedAt; }
+  public Long getTeacherApprovedBy() { return teacherApprovedBy; }
   public RuleIndexStatus getRuleIndexStatus() { return ruleIndexStatus; }
   public int getRuleIndexAttempts() { return ruleIndexAttempts; }
   public Instant getRuleIndexNextRetryAt() { return ruleIndexNextRetryAt; }
@@ -54,4 +58,14 @@ public class Submission {
   public Instant getFinishedAt() { return finishedAt; }
   public Instant getCreatedAt() { return createdAt; }
   public Instant getUpdatedAt() { return updatedAt; }
+  public void approveBy(long teacherId, Instant at) {
+    if (teacherApprovedAt == null) {
+      teacherApprovedAt = at;
+      teacherApprovedBy = teacherId;
+    }
+  }
+  public void revokeTeacherApproval() {
+    teacherApprovedAt = null;
+    teacherApprovedBy = null;
+  }
 }

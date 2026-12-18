@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
 import { Alert, Button, Card, Empty, Table, Tag, Tooltip } from 'antd'
 import {
@@ -57,48 +57,65 @@ function finishStep(data: Submission, uploadFailed: boolean): StepItem {
   return { key: 'finish', label: '待审核', note: '等待进入审核', state: 'wait' }
 }
 
-const listColumns: ColumnsType<Submission> = [
-  {
-    title: '提交次数',
-    dataIndex: 'submissionNumber',
-    key: 'submissionNumber',
-    width: 76,
-    render: (value: number) => `第 ${value} 次`,
-  },
-  {
-    title: '文件名',
-    dataIndex: 'originalFilename',
-    key: 'originalFilename',
-    ellipsis: { showTitle: false },
-    render: (value: string) => (
-      <Tooltip title={value} placement="topLeft" mouseEnterDelay={0.3}>
-        {value}
-      </Tooltip>
-    ),
-  },
-  {
-    title: '提交时间',
-    dataIndex: 'createdAt',
-    key: 'createdAt',
-    width: 170,
-    responsive: ['sm'],
-    render: (value: string) => formatTime(value),
-  },
-  {
-    title: '审核结果',
-    dataIndex: 'status',
-    key: 'status',
-    width: 110,
-    responsive: ['sm'],
-    render: (_: unknown, record: Submission) => <StatusTag submission={record} />,
-  },
-  {
-    title: '操作',
-    key: 'action',
-    width: 48,
-    render: (_: unknown, record: Submission) => <Link to={`/submissions/${record.id}`}>查看</Link>,
-  },
-]
+function listColumns(showTeacherApproval: boolean): ColumnsType<Submission> {
+  return [
+    {
+      title: '提交次数',
+      dataIndex: 'submissionNumber',
+      key: 'submissionNumber',
+      width: 76,
+      render: (value: number) => `第 ${value} 次`,
+    },
+    {
+      title: '文件名',
+      dataIndex: 'originalFilename',
+      key: 'originalFilename',
+      ellipsis: { showTitle: false },
+      render: (value: string) => (
+        <Tooltip title={value} placement="topLeft" mouseEnterDelay={0.3}>
+          {value}
+        </Tooltip>
+      ),
+    },
+    {
+      title: '提交时间',
+      dataIndex: 'createdAt',
+      key: 'createdAt',
+      width: 170,
+      responsive: ['sm'],
+      render: (value: string) => formatTime(value),
+    },
+    {
+      title: '审核结果',
+      dataIndex: 'status',
+      key: 'status',
+      width: 110,
+      responsive: ['sm'],
+      render: (_: unknown, record: Submission) => <StatusTag submission={record} />,
+    },
+    ...(showTeacherApproval
+      ? [
+          {
+            title: '教师审核',
+            dataIndex: 'teacherApproved',
+            key: 'teacherApproved',
+            width: 112,
+            responsive: ['sm'] as 'sm'[],
+            render: (_: unknown, record: Submission) =>
+              record.teacherApproved ? <Tag color="success">已通过</Tag> : <Tag>待审核</Tag>,
+          },
+        ]
+      : []),
+    {
+      title: '操作',
+      key: 'action',
+      width: 48,
+      render: (_: unknown, record: Submission) => (
+        <Link to={`/submissions/${record.id}`}>查看</Link>
+      ),
+    },
+  ]
+}
 
 export function SubmissionList({
   studentId,
@@ -110,6 +127,8 @@ export function SubmissionList({
   fixedHeight?: boolean
 }) {
   const [page, setPage] = useState(1)
+  const { user } = useSession()
+  const columns = listColumns(Boolean(studentId && user?.role === 'TEACHER'))
   const list = useQuery({
     queryKey: ['submissions', studentId ?? 'mine', page, pageSize],
     queryFn: ({ signal }) => submissionApi.list(page, signal, studentId, pageSize),
@@ -140,7 +159,7 @@ export function SubmissionList({
         <Table<Submission>
           rowKey="id"
           size="small"
-          columns={listColumns}
+          columns={columns}
           dataSource={list.data.items}
           tableLayout="fixed"
           pagination={{
@@ -243,6 +262,7 @@ function renderBanner(data: Submission) {
 export function SubmissionDetailPage() {
   const { id = '' } = useParams()
   const { user } = useSession()
+  const client = useQueryClient()
   const detail = useQuery({
     queryKey: ['submission', id],
     queryFn: ({ signal }) => submissionApi.get(id, signal),
@@ -269,6 +289,14 @@ export function SubmissionDetailPage() {
         return
       }
       await download(`/submissions/${encodeURIComponent(id)}/files/${kind}`, name)
+    },
+  })
+  const teacherApproval = useMutation({
+    mutationFn: (approved: boolean) => submissionApi.setTeacherApproval(id, approved),
+    retry: false,
+    onSuccess: async (updated) => {
+      client.setQueryData(['submission', id], updated)
+      await client.invalidateQueries({ queryKey: ['submissions'] })
     },
   })
   const data = blocksCachedData(detail.error) ? undefined : detail.data
@@ -446,6 +474,47 @@ export function SubmissionDetailPage() {
               ))}
             </ol>
           </section>
+          {user?.role === 'TEACHER' && (
+            <section className="sd-card" aria-label="教师审核状态">
+              <header className="sd-card-head">
+                <h2>教师审核</h2>
+              </header>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <Tag color={data.teacherApproved ? 'success' : 'default'}>
+                    {data.teacherApproved ? '已审核通过' : '尚未通过'}
+                  </Tag>
+                  {data.teacherApprovedAt && (
+                    <span>通过时间：{formatTime(data.teacherApprovedAt)}</span>
+                  )}
+                  {data.status !== 'SUCCESS' && (
+                    <span style={{ color: 'var(--ant-color-text-secondary)' }}>
+                      自动检查完成后可审核通过
+                    </span>
+                  )}
+                </div>
+                {data.status === 'SUCCESS' && (
+                  <Button
+                    type={data.teacherApproved ? 'default' : 'primary'}
+                    loading={teacherApproval.isPending}
+                    disabled={teacherApproval.isPending}
+                    onClick={() => teacherApproval.mutate(!data.teacherApproved)}
+                  >
+                    {data.teacherApproved ? '撤销通过' : '审核通过'}
+                  </Button>
+                )}
+              </div>
+              <ApiAlert error={teacherApproval.error} />
+            </section>
+          )}
         </div>
       )}
 

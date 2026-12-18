@@ -81,6 +81,11 @@ export const submissionApi = {
     ),
   get: (id: string, signal?: AbortSignal) =>
     api<Submission>(`/submissions/${encodeURIComponent(id)}`, { signal }),
+  setTeacherApproval: (id: string, approved: boolean) =>
+    api<Submission>(`/teacher/submissions/${encodeURIComponent(id)}/approval`, {
+      method: 'PUT',
+      json: { approved },
+    }),
   upload: (file: File) => {
     const body = new FormData()
     body.append('file', file)

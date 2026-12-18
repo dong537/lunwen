@@ -50,6 +50,8 @@ export interface Submission {
   canDownloadOriginal: boolean
   canDownloadMarked: boolean
   canDownloadReport: boolean
+  teacherApproved: boolean
+  teacherApprovedAt: string | null
   uploadReserved?: boolean
 }
 export interface StudentSummary {

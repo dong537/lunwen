@@ -4,9 +4,14 @@ import java.time.Instant;
 import java.util.List;
 import org.springframework.data.domain.*;
 import org.springframework.data.jpa.repository.*;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.repository.query.Param;
 
 public interface SubmissionRepository extends JpaRepository<Submission, Long> {
+  boolean existsByTeacherApprovedBy(Long teacherApprovedBy);
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select s from Submission s where s.id=:id")
+  java.util.Optional<Submission> findByIdForUpdate(@Param("id") long id);
   Page<Submission> findByStudentIdOrderByCreatedAtDescIdDesc(long studentId, Pageable page);
   long countByStatus(SubmissionStatus status);
   @Query("select count(s) from Submission s where s.studentId in (select u.id from User u where u.collegeCode=:collegeCode)")

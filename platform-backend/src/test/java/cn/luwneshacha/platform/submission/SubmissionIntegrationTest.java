@@ -11,6 +11,7 @@ import java.io.*;
 import java.net.URI;
 import java.nio.file.*;
 import java.time.*;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
@@ -92,6 +93,79 @@ class SubmissionIntegrationTest {
     assertThrows(ApiException.class, () -> service.upload(actor(teacher), file("a.docx", new byte[]{1})));
     student.updateProfile("学生", "计算机", null); users.save(student);
     assertThrows(ApiException.class, () -> service.detail(actor(teacher), id));
+  }
+
+  @Test void teacherApprovalIsIndependentIdempotentAndReversible() {
+    long id = Long.parseLong(service.upload(actor(student), file("approval.docx", new byte[]{1})).id());
+    var pendingError = assertThrows(ApiException.class, () -> service.setTeacherApproval(actor(teacher), id, true));
+    assertEquals("AUTO_REVIEW_NOT_COMPLETE", pendingError.code());
+    assertFalse(service.detail(actor(student), id).teacherApproved());
+
+    Instant now = Instant.now().plusSeconds(1);
+    var claim = tasks.claim(now).orElseThrow();
+    assertThrows(ApiException.class, () -> service.setTeacherApproval(actor(teacher), id, true));
+    assertTrue(tasks.succeed(claim, 4, now.plusSeconds(1)));
+
+    var approved = service.setTeacherApproval(actor(teacher), id, true);
+    assertTrue(approved.teacherApproved());
+    assertNotNull(approved.teacherApprovedAt());
+    assertEquals(SubmissionStatus.SUCCESS, approved.status());
+    assertEquals(4, approved.problemCount());
+    assertTrue(approved.canDownloadReport());
+
+    var repeated = service.setTeacherApproval(actor(teacher), id, true);
+    assertEquals(approved.teacherApprovedAt().truncatedTo(ChronoUnit.MICROS), repeated.teacherApprovedAt());
+    assertTrue(repeated.teacherApproved());
+
+    var revoked = service.setTeacherApproval(actor(teacher), id, false);
+    assertFalse(revoked.teacherApproved());
+    assertNull(revoked.teacherApprovedAt());
+    assertEquals(SubmissionStatus.SUCCESS, revoked.status());
+    assertEquals(4, revoked.problemCount());
+    assertTrue(revoked.canDownloadReport());
+    assertFalse(service.setTeacherApproval(actor(teacher), id, false).teacherApproved());
+
+    var persisted = submissions.findById(id).orElseThrow();
+    assertNull(persisted.getTeacherApprovedAt());
+    assertNull(persisted.getTeacherApprovedBy());
+  }
+
+  @Test void onlyCurrentActiveTeacherCanApproveTheirSuccessfulStudentSubmission() {
+    long id = Long.parseLong(service.upload(actor(student), file("approval.docx", new byte[]{1})).id());
+    Instant now = Instant.now().plusSeconds(1);
+    var claim = tasks.claim(now).orElseThrow();
+    assertTrue(tasks.succeed(claim, 1, now.plusSeconds(1)));
+
+    User secondTeacher = users.saveAndFlush(new User("second_teacher", "hash", Role.TEACHER, "其他教师", null, null, false));
+    assertThrows(ApiException.class, () -> service.setTeacherApproval(actor(secondTeacher), id, true));
+    assertThrows(ApiException.class, () -> service.setTeacherApproval(actor(other), id, true));
+    assertThrows(ApiException.class, () -> service.setTeacherApproval(actor(admin), id, true));
+    assertFalse(service.detail(actor(student), id).teacherApproved());
+
+    teacher.setActive(false);
+    users.saveAndFlush(teacher);
+    assertThrows(ApiException.class, () -> service.setTeacherApproval(actor(teacher), id, true));
+    teacher.setActive(true);
+    teacher.changePassword("hash", true);
+    users.saveAndFlush(teacher);
+    assertThrows(ApiException.class, () -> service.setTeacherApproval(actor(teacher), id, true));
+    teacher.changePassword("hash", false);
+    users.saveAndFlush(teacher);
+
+    student.updateProfile("学生", "计算机", secondTeacher.getId());
+    users.saveAndFlush(student);
+    assertThrows(ApiException.class, () -> service.setTeacherApproval(actor(teacher), id, true));
+    assertFalse(service.detail(actor(student), id).teacherApproved());
+  }
+
+  @Test void failedSubmissionCannotBeTeacherApproved() {
+    long id = Long.parseLong(service.upload(actor(student), file("failed-approval.docx", new byte[]{1})).id());
+    Instant now = Instant.now().plusSeconds(1);
+    var claim = tasks.claim(now).orElseThrow();
+    assertTrue(tasks.fail(claim, false, "检查失败", now.plusSeconds(1)));
+    var error = assertThrows(ApiException.class, () -> service.setTeacherApproval(actor(teacher), id, true));
+    assertEquals("AUTO_REVIEW_NOT_COMPLETE", error.code());
+    assertFalse(service.detail(actor(student), id).teacherApproved());
   }
 
   @Test void collegeAdministratorReadsOwnCollegePapersAndDownloadPlanRechecksCurrentOwnership() throws Exception {
