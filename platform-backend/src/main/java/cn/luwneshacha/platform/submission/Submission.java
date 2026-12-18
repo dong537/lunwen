@@ -2,6 +2,7 @@ package cn.luwneshacha.platform.submission;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -60,7 +61,7 @@ public class Submission {
   public Instant getUpdatedAt() { return updatedAt; }
   public void approveBy(long teacherId, Instant at) {
     if (teacherApprovedAt == null) {
-      teacherApprovedAt = at;
+      teacherApprovedAt = at.truncatedTo(ChronoUnit.MICROS);
       teacherApprovedBy = teacherId;
     }
   }

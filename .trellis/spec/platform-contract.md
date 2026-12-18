@@ -56,9 +56,10 @@
 - GET /api/teacher/statistics/export?grade=&range=30|90|365|ALL → 同过滤口径的 XLSX 学生明细
 - GET /api/teacher/students/{id} → UserView
 - GET /api/teacher/students/{id}/submissions?page=1&size=20 → PageResponse<SubmissionView>
+- PUT /api/teacher/submissions/{id}/approval {approved:boolean} → SubmissionView，教师人工通过或撤销，详见下文审核契约。
 - StudentSummary={id,username,name,major,grade,submissionCount,lastSubmittedAt,latestProblemCount}；后3项仅基于SUCCESS，最近时间与问题数来自同一条最近成功记录。
 - 学生名单、本人名单新增/导入、专业选项、学生历史及提交详情/下载允许教师和学院管理员；院管每个对象读取和异步下载开始前均重新校验本人指导且同院。校级管理员不得使用指导接口。教师统计、规则分析和统计导出仍只向TEACHER角色开放。
-- SubmissionView={id,studentId,submissionNumber,originalFilename,fileSize,status,problemCount,byScope,errorMessage,createdAt,startedAt,finishedAt,canDownloadOriginal,canDownloadMarked,canDownloadReport,uploadReserved}。非SUCCESS problemCount=null、byScope=null。状态枚举PENDING/PROCESSING/SUCCESS/FAILED；byScope为中文章节名→数量或null。
+- SubmissionView={id,studentId,submissionNumber,originalFilename,fileSize,status,problemCount,byScope,errorMessage,createdAt,startedAt,finishedAt,canDownloadOriginal,canDownloadMarked,canDownloadReport,uploadReserved,teacherApproved,teacherApprovedAt}。非SUCCESS problemCount=null、byScope=null。状态枚举PENDING/PROCESSING/SUCCESS/FAILED；byScope为中文章节名→数量或null。
 - GET /api/health → {status:UP} envelope，无敏感配置。
 
 ## 安全与流程
@@ -80,3 +81,35 @@
 采用现有系统重构模式，保留React/TS/Vite/CSS与深绿基调。桌面1280/1440/1920、200%缩放可用。紧凑列表/详情/表单，不保留旧逐条问题列表。页面主任务：学生上传/查状态，教师搜索学生，管理员管理账号。真实API数据为唯一展示来源，无假统计；Query管理server state，表单局部state，页码搜索URL state。
 
 覆盖loading/empty/error/403/首次改密/pending/success/retry；原生表单、表格、button/link与可见焦点。所有关键操作中文，角色路由拦截仅辅助后端。
+
+## 教师人工审核契约（2026-12-18）
+
+### 1. 范围与触发
+
+仅自动检查已完成（SUCCESS）的论文允许教师人工通过或撤销。人工决定独立保存，不改自动检查状态、问题数和下载可用性。
+
+### 2. 接口与数据库
+
+`PUT /api/teacher/submissions/{id}/approval` 接收 `{approved:true|false}`，返回统一 envelope 中的 `SubmissionView`。Flyway V11 增加 nullable `teacher_approved_at timestamptz`、`teacher_approved_by bigint`，两列必须同空或同非空，并关联真实用户。
+
+### 3. 请求与响应约定
+
+必须携带会话与 CSRF token，`approved` 必须为布尔值。响应 `teacherApproved:boolean`，`teacherApprovedAt:UTC ISO时间|null`，不暴露审批人内部 ID。审批时间写入前截断到微秒，使首次响应与 PostgreSQL 读回值一致；重复通过保持原时间，撤销同时清空两列。
+
+### 4. 校验与错误
+
+服务短事务内锁定操作者、提交与学生，重验当前启用教师、首次改密限制和当前指导关系；越权/停用返回403，未登录401，不存在404，非SUCCESS返回409 `AUTO_REVIEW_NOT_COMPLETE`，非法请求400。导师变更与审批遵守同一锁顺序，不能凭旧会话或前端角色授权。
+
+### 5. 正常、边界与错误案例
+
+- 正常：SUCCESS且有4个自动问题，教师通过后仍保留SUCCESS和4个问题；撤销后人工状态为未通过。
+- 边界：重复通过返回相同微秒时间；历史记录迁移后两审批列均为空，原业务数据不变。
+- 错误：其他教师、学生、管理员及尚未完成自动检查的提交不能审批；UI请求失败保留原状态并显示错误。
+
+### 6. 必要验证
+
+真实PG16测试验证权限、状态限制、幂等、撤销和持久化往返；使用包含超过6位小数的确定时间证明微秒一致，不能只截断断言预期或放宽误差。历史整行JSON迁移比较应排除明确新增列，并逐列断言新列默认值，不能忽略旧列变化。前端验证详情按钮、列表状态及请求失败恢复。
+
+### 7. 错误与正确做法
+
+错误：把纳秒级 `Instant.now()` 直接返回，再假设数据库按截断处理；或将SUCCESS显示成人工审核通过。正确：写入前使用 `at.truncatedTo(ChronoUnit.MICROS)`，响应与数据库精确相等；人工状态只由独立审批字段决定。

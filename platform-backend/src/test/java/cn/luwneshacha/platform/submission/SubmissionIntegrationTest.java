@@ -11,7 +11,6 @@ import java.io.*;
 import java.net.URI;
 import java.nio.file.*;
 import java.time.*;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
@@ -114,7 +113,8 @@ class SubmissionIntegrationTest {
     assertTrue(approved.canDownloadReport());
 
     var repeated = service.setTeacherApproval(actor(teacher), id, true);
-    assertEquals(approved.teacherApprovedAt().truncatedTo(ChronoUnit.MICROS), repeated.teacherApprovedAt());
+    assertEquals(approved.teacherApprovedAt(), repeated.teacherApprovedAt());
+    assertEquals(approved.teacherApprovedAt(), service.detail(actor(student), id).teacherApprovedAt());
     assertTrue(repeated.teacherApproved());
 
     var revoked = service.setTeacherApproval(actor(teacher), id, false);
@@ -128,6 +128,29 @@ class SubmissionIntegrationTest {
     var persisted = submissions.findById(id).orElseThrow();
     assertNull(persisted.getTeacherApprovedAt());
     assertNull(persisted.getTeacherApprovedBy());
+  }
+
+  @Test void teacherApprovalTimestampHasStablePostgresPrecision() {
+    long id = Long.parseLong(service.upload(actor(student), file("approval-precision.docx", new byte[]{1})).id());
+    Instant now = Instant.now().plusSeconds(1);
+    var claim = tasks.claim(now).orElseThrow();
+    assertTrue(tasks.succeed(claim, 1, now.plusSeconds(1)));
+
+    for (var timestamp : List.of(
+        Map.entry("2026-12-18T12:33:39.123456999Z", "2026-12-18T12:33:39.123456Z"),
+        Map.entry("2026-12-18T12:33:39.999999999Z", "2026-12-18T12:33:39.999999Z"))) {
+      Instant approvedAt = Instant.parse(timestamp.getKey());
+      Submission item = submissions.findById(id).orElseThrow();
+      item.approveBy(teacher.getId(), approvedAt);
+      submissions.saveAndFlush(item);
+
+      Instant persistedAt = submissions.findById(id).orElseThrow().getTeacherApprovedAt();
+      assertEquals(item.getTeacherApprovedAt(), persistedAt,
+          "the first approval response and a fresh database read must use identical timestamps");
+      assertEquals(Instant.parse(timestamp.getValue()), persistedAt);
+      assertEquals(persistedAt, service.setTeacherApproval(actor(teacher), id, true).teacherApprovedAt());
+      service.setTeacherApproval(actor(teacher), id, false);
+    }
   }
 
   @Test void onlyCurrentActiveTeacherCanApproveTheirSuccessfulStudentSubmission() {
